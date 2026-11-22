@@ -38,7 +38,8 @@ web UI as an app (PWA): its offline shell needs a secure context.
   See [docs/projects.md](docs/projects.md).
 
 More: [compaction](docs/compaction.md), [MCP](docs/mcp.md), [skills](docs/skills.md),
-[plugins](docs/plugins.md), [editors and Harbor over ACP](docs/acp.md).
+[plugins](docs/plugins.md), [editors and Harbor over ACP](docs/acp.md),
+[the web UI's style](docs/style.md).
 
 ## Development
 
