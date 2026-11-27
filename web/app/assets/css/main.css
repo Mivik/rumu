@@ -202,16 +202,23 @@
 /* ---- base ---- */
 
 @layer base {
+  /* The app is one screen that never scrolls as a document: every scroller
+   * lives inside it. Its height is the layout viewport's (100%), not 100dvh:
+   * Chrome on Android, opening an installed (standalone) app, often reports
+   * a dvh some 50px taller than the window until the keyboard has opened and
+   * closed once (crbug.com/463721080), and the page then scrolled past the
+   * screen. The touch keyboard still shrinks it (interactive-widget=
+   * resizes-content), and with no document scroll Safari's toolbar never
+   * collapses, so dvh bought nothing over 100%. */
   html,
   body,
   #__nuxt {
     height: 100%;
   }
 
-  /* Mobile browser chrome: measure against the dynamic viewport, so the
-   * composer isn't hidden behind Safari's collapsing toolbar. */
-  #__nuxt {
-    height: 100dvh;
+  html,
+  body {
+    overflow: hidden;
   }
 
   body {
