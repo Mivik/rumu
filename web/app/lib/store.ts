@@ -35,6 +35,7 @@ export {
 export type { OwedReply, SiblingAlternative } from './state/derived'
 
 export { buildTimeline, compactionOf } from './state/timeline'
+export { foldAbove, folded, unfold } from './state/fold'
 export { callRate, repliesOf, summarize } from './state/stats'
 export type { CallStat, ReplyStat, Summary } from './state/stats'
 export { openAgentView, provideBranchView, sideView, subView, useBranchView } from './state/branchView'

@@ -217,7 +217,7 @@ const rewinding = ref(false)
       >
         <Icon name="undo" :size="12" />
       </button>
-      <MessageMenu :from="node.id" />
+      <MessageMenu :from="node.id" :fold="!!node.parent" />
     </div>
     <RewindDialog v-if="rewinding" :node="node" @close="rewinding = false" />
 

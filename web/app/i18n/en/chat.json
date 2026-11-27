@@ -79,7 +79,8 @@
   },
   "message": {
     "more": "More",
-    "copyAddress": "Copy message address"
+    "copyAddress": "Copy message address",
+    "foldAbove": "Fold everything above"
   },
   "user": {
     "edit": "Edit message",
@@ -153,6 +154,9 @@
     "attachments": "{count} attachment | {count} attachments",
     "earlier": "Loading earlier messages…",
     "later": "Loading later messages…",
+    "folded": "{count} earlier turn folded | {count} earlier turns folded",
+    "foldedSome": "Earlier messages folded",
+    "unfold": "Show",
     "toStart": "Go to the start",
     "toEnd": "Go to the latest",
     "range": "Range",

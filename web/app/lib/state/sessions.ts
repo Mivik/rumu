@@ -33,6 +33,7 @@ import { isUnseen } from './derived'
 import { state } from './state'
 import { fetchTree, findAgentChild, goToEnd, loadPath, moveHead, replaceTree } from './tree'
 import { takePlace } from './scrollPlace'
+import { forgetFold, noteOpened } from './fold'
 import { openAgentView } from './branchView'
 import { requestComposerFocus, toast, withStop } from './ui'
 import {
@@ -176,6 +177,7 @@ export async function openSession(id: SessionId, opts: { history?: OpenHistory }
       state.panelBack = null
     }
     state.sessionId = tree.session.id
+    noteOpened(tree.session.id)
     viewAssistant(tree.session.assistant)
     replaceTree(tree)
     state.mainBranch = tree.session.main_branch
@@ -378,6 +380,7 @@ export function forgetSession(id: SessionId): void {
     commitRoute('replace')
   }
   dropDraft(id)
+  forgetFold(id)
 }
 
 /** Delete a session and its stored history for good. */

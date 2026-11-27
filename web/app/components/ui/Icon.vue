@@ -7,6 +7,7 @@
 import {
   mdiAccountOutline,
   mdiApplicationOutline,
+  mdiArrowCollapseUp,
   mdiArrowLeft,
   mdiArrowRight,
   mdiArrowTopRight,
@@ -123,6 +124,7 @@ const paths: Record<string, string> = {
   chevron: mdiChevronRight,
   down: mdiChevronDown,
   'chev-up': mdiChevronUp,
+  'fold-up': mdiArrowCollapseUp,
   stats: mdiChartBoxOutline,
   view: mdiTuneVariant,
   search: mdiMagnify,

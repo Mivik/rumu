@@ -53,6 +53,7 @@ import {
 import { prefersReduced, timelineLive, vEnter } from '../../lib/motion'
 import { onReveal, useVirtualEntries } from '../../lib/virtualEntries'
 import { focusTarget } from '../../lib/state/ui'
+import { folded, unfold } from '../../lib/state/fold'
 import { pendingPlace, rememberPlace } from '../../lib/state/scrollPlace'
 import type { TimelineEntry } from '../../lib/store'
 import type { Node } from '../../lib/types'
@@ -62,6 +63,7 @@ import ContextPills from './ContextPills.vue'
 import CompactionRow from './CompactionRow.vue'
 import ErrorRow from './ErrorRow.vue'
 import TimelineRail from './TimelineRail.vue'
+import Icon from '../ui/Icon.vue'
 
 const props = defineProps<{
   /** The shell's composer, where the rail stops. */
@@ -149,7 +151,7 @@ function laterLanded(): boolean {
 }
 
 function loadMore(background: boolean): void {
-  if (view.sub || !hasEarlier.value) return
+  if (view.sub || folded.value || !hasEarlier.value) return
   if (background && pathNodes.value.length >= BACKGROUND_NODES) return
   void loadEarlier()
 }
@@ -207,7 +209,7 @@ function onScroll(): void {
     void loadLater()
   // Chromium does not anchor a scroller at offset 0: what lands above
   // would push the view down. A px down it holds still.
-  if (el.scrollTop < 1 && !view.sub && hasEarlier.value) el.scrollTop = 1
+  if (el.scrollTop < 1 && !view.sub && hasEarlier.value && !folded.value) el.scrollTop = 1
   clearTimeout(placeTimer)
   placeTimer = setTimeout(savePlace, PLACE_DEBOUNCE)
   if (performance.now() < quietUntil) return
@@ -420,8 +422,9 @@ watch(
     if (view.sub || !focus || !state.sessionId?.startsWith(focus.session)) return
     const i = entryOf(focus.node)
     if (i < 0) {
-      // maybe in the part of the main line not loaded yet
-      if (hasEarlier.value) void ensureFullPath()
+      // maybe folded, or in the part of the main line not loaded yet
+      if (folded.value) unfold()
+      else if (hasEarlier.value) void ensureFullPath()
       return
     }
     focusTarget.value = null
@@ -706,6 +709,7 @@ function promptOf(i: number): Node | null {
 /** The rail's fixed jumps: to the very top of the line, loading its start
  *  when that is not here, and to its very end. */
 function jumpToStart(): void {
+  if (!view.sub) unfold()
   if (!view.sub && hasEarlier.value) return void goToStart()
   const el = scrollEl.value
   el?.scrollTo({ top: 0, behavior: prefersReduced() ? 'auto' : 'smooth' })
@@ -718,14 +722,28 @@ function jumpToEnd(): void {
 
 /** The rail's jump to turn `n` of the main line: in place when its prompt
  *  is here, else loaded there. */
-function jumpToTurn(n: number): void {
+async function jumpToTurn(n: number): Promise<void> {
   if (view.sub) return
-  const i = entries.value.findIndex(
-    ({ entry }) => entry.kind === 'user' && turnNumbers.value.get(entry.node.id) === n,
-  )
+  const find = (): number =>
+    entries.value.findIndex(
+      ({ entry }) => entry.kind === 'user' && turnNumbers.value.get(entry.node.id) === n,
+    )
+  let i = find()
+  if (i < 0 && folded.value) {
+    unfold()
+    await nextTick()
+    i = find()
+  }
   if (i >= 0) return jumpTo(i)
   void goToTurn(n)
 }
+
+/** How many turns the fold hides: the turns before the first one shown. */
+const foldedTurns = computed(() => {
+  const first = timeline.value.find((e) => e.kind === 'user')
+  const n = first?.kind === 'user' ? turnNumbers.value.get(first.node.id) : undefined
+  return n === undefined ? null : n - 1
+})
 
 /** Jump to where an entry starts; a quiet flash marks where it landed. */
 function jumpTo(i: number, smooth = true): void {
@@ -753,8 +771,22 @@ function jumpTo(i: number, smooth = true): void {
                here. Never the scroll anchor (what lands below it must not
                push the view down), and a fixed height, so its leaving moves
                a whole px. -->
+          <!-- the main line folded above here (a compaction, or the user's
+               "fold above"): one bar, the turns it hides not loaded -->
+          <button
+            v-if="!view.sub && folded"
+            type="button"
+            class="flex h-8 items-center justify-center gap-1.5 text-meta text-ink-3 transition-colors hover:text-ink [overflow-anchor:none]"
+            @click="unfold"
+          >
+            {{
+              foldedTurns ? t('chat.timeline.folded', { count: foldedTurns }) : t('chat.timeline.foldedSome')
+            }}
+            · {{ t('chat.timeline.unfold') }}
+            <Icon name="chev-up" :size="12" />
+          </button>
           <div
-            v-if="!view.sub && hasEarlier"
+            v-else-if="!view.sub && hasEarlier"
             class="h-8 text-center text-meta leading-8 text-ink-3 [overflow-anchor:none]"
           >
             {{ t('chat.timeline.earlier') }}
@@ -810,7 +842,7 @@ function jumpTo(i: number, smooth = true): void {
     :scroll-of="scrollRoot"
     :column-of="columnRoot"
     :composer-of="props.composerOf"
-    :earlier="!view.sub && hasEarlier"
+    :earlier="!view.sub && (hasEarlier || folded)"
     :later="!view.sub && hasLater"
     :reveal="isBusy || scrolling"
     @jump="jumpTo"

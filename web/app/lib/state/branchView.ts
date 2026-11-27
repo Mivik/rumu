@@ -11,6 +11,7 @@ import { contextUseOf, type ContextUse } from './context'
 import { callsOf, nestedRunningOf, owedOf, pathOf, runningOf, type OwedReply } from './derived'
 import { branchPick, currentPick, pick, pickFor } from './models'
 import { makeAside, type Aside } from './side'
+import { foldIndex } from './fold'
 import { buildTimeline, shownOf, type TimelineEntry } from './timeline'
 
 export interface BranchView {
@@ -84,7 +85,8 @@ function branchView(
     nodes,
     timeline: computed(() =>
       buildTimeline(
-        shownOf(current.value, nodes.value),
+        // the main line folded above a point shows from there on
+        sub || foldIndex.value < 0 ? shownOf(current.value, nodes.value) : nodes.value.slice(foldIndex.value),
         callsOf(nodes.value),
         cut.value ? null : branch.value,
       ),
