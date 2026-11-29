@@ -309,16 +309,34 @@ function onClickCapture(e: MouseEvent): void {
 /** Unregisters this composer as the drop sink — and only this one. */
 let dropSinkOff: (() => void) | undefined
 
+/**
+ * Ctrl+/ (⌘/ on a Mac) puts the caret at the end of the writing. With a
+ * sub-agent or a side question open, the composer of the view the focus is
+ * in takes it, the chat's the rest; one hidden under a page never does.
+ */
+function onGlobalKey(e: KeyboardEvent): void {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
+  if (e.key !== '/' && e.code !== 'Slash') return
+  const el = textareaEl.value
+  if (!el?.checkVisibility()) return
+  if (!view.holds(document.activeElement ?? document.body)) return
+  e.preventDefault()
+  el.focus()
+  el.setSelectionRange(el.value.length, el.value.length)
+}
+
 onMounted(() => {
   // The window answers the drag (lib/state/drops), so a file dropped
   // anywhere in the app lands here.
   dropSinkOff = setDropSink((files) => void attachFiles(files))
   document.addEventListener('click', onTapAnywhere, true)
+  window.addEventListener('keydown', onGlobalKey)
 })
 
 onBeforeUnmount(() => {
   dropSinkOff?.()
   document.removeEventListener('click', onTapAnywhere, true)
+  window.removeEventListener('keydown', onGlobalKey)
   endEdit()
   for (const item of subDraft?.attachments ?? []) releaseAttachment(item)
 })
