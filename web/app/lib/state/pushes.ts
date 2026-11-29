@@ -170,7 +170,8 @@ function onNodeAppended(p: NodeAppendedPush): void {
 /** A prompt accepted while the branch was busy; shown pending until written. */
 function onPromptQueued(p: PromptQueuedPush): void {
   const list = state.queuedPrompts[p.branch] ?? (state.queuedPrompts[p.branch] = [])
-  list.push({ id: p.node, text: p.text })
+  // the session's tree may already hold it
+  if (!list.some((q) => q.id === p.node)) list.push({ id: p.node, text: p.text })
 }
 
 function onLlmDelta(p: LlmDeltaPush): void {

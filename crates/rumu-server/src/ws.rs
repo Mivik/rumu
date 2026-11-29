@@ -1466,6 +1466,7 @@ which you can read, edit and `show`.",
                     (info.clone(), line, list, usage, agent_usage)
                 })?;
             let live = kernel.live_turns(&session.id)?;
+            let queued = kernel.queued_prompts(&session.id)?;
             Ok(json!({
                 "session": session,
                 "nodes": line.wire_nodes(),
@@ -1476,6 +1477,7 @@ which you can read, edit and `show`.",
                 "turns": line.turns,
                 "branches": branches,
                 "live": live,
+                "queued": queued,
                 "usage": usage,
                 "agent_usage": agent_usage,
             }))

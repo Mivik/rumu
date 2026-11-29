@@ -137,6 +137,9 @@ export interface SessionTreeResult extends TurnCounts {
   branches: Branch[]
   /** Branches with a running turn, and what their model call streamed. */
   live: Record<BranchId, LiveTurn>
+  /** Messages still queued on its branches, oldest first (as their
+   *  `prompt.queued` pushes; older servers send none). */
+  queued?: Record<BranchId, { node: NodeId; text: string }[]>
   /** Token totals over every model call of the session, sub-agents included. */
   usage: SessionUsage
   /** Each sub-agent's totals over its own nodes (older servers send none). */

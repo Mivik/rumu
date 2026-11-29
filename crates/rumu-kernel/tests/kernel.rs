@@ -4481,7 +4481,7 @@ async fn cancelled_steering_prompt_is_never_written() {
         noop_hooks(),
         noop_tools(),
     ));
-    let (kernel, llm, _s, branch) = setup(
+    let (kernel, llm, session, branch) = setup(
         vec![plugin],
         vec![
             LlmResponse::calls(vec![ToolCall::new("c1", "nap", json!({"ms": 250}))]),
@@ -4501,7 +4501,11 @@ async fn cancelled_steering_prompt_is_never_written() {
     kernel.prompt(&branch, "steer").await.unwrap();
     let queued = wait_push(&mut rx, |v| v["method"] == "prompt.queued", "prompt.queued").await;
     let node = NodeId::from(queued["params"]["node"].as_str().unwrap());
+    // A client opening the session now learns it from the snapshot.
+    let snapshot = kernel.queued_prompts(&session).unwrap();
+    assert_eq!(snapshot[&branch], [json!({"node": node, "text": "steer"})]);
     let content = kernel.cancel_queued(&branch, &node).unwrap();
+    assert!(kernel.queued_prompts(&session).unwrap().is_empty());
     assert_eq!(content.text, "steer");
     assert!(matches!(
         kernel.cancel_queued(&branch, &node),

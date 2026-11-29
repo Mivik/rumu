@@ -457,6 +457,43 @@ impl Kernel {
         Ok(live)
     }
 
+    /// The messages still queued on the branches of `session` (each one's
+    /// `prompt.queued`), oldest first: a client opening the session starts
+    /// from these, not from the pushes it saw while it looked elsewhere.
+    pub fn queued_prompts(&self, session: &SessionId) -> Result<HashMap<BranchId, Vec<Value>>> {
+        let queued: Vec<(BranchId, Vec<Value>)> = {
+            let inner = self.inner.lock().unwrap();
+            inner
+                .queue
+                .iter()
+                .map(|(b, queue)| {
+                    let prompts = queue
+                        .iter()
+                        .filter_map(|q| match &q.body {
+                            NodeBody::User { content } => {
+                                Some(json!({ "node": q.id, "text": content.text }))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    (b.clone(), prompts)
+                })
+                .filter(|(_, prompts): &(_, Vec<Value>)| !prompts.is_empty())
+                .collect()
+        };
+        let mut out = HashMap::new();
+        for (branch, prompts) in queued {
+            if self
+                .store
+                .get_branch(&branch)?
+                .is_some_and(|b| &b.session == session)
+            {
+                out.insert(branch, prompts);
+            }
+        }
+        Ok(out)
+    }
+
     /// The user looked at `session`: everything up to now is seen.
     pub fn mark_seen(&self, session: &SessionId) -> Result<SessionInfo> {
         let info = self
