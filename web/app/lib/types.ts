@@ -248,6 +248,8 @@ export interface LiveTurn {
   reasoning: string
   /** The number of the last delta folded in. */
   seq: number
+  /** The compaction under way on the branch (older servers send none). */
+  compacting?: { before: number; elapsed: number }
 }
 
 export interface BranchUpdatedPush {

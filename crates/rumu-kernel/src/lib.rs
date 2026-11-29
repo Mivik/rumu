@@ -150,6 +150,11 @@ pub struct Streamed {
     /// How many deltas are folded in; each `llm.delta` push carries its own
     /// number, so a client can merge this snapshot with pushes in flight.
     pub seq: u64,
+    /// The compaction under way on the branch, if any (`compact.started`
+    /// until it lands or gives up): a client opening the session mid-way
+    /// shows it from this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compacting: Option<LiveCompaction>,
     /// Lengths of `text` / `reasoning` in UTF-16 units (a JS string's
     /// `length`): each push's `at`, where its chunk starts in its stream.
     #[serde(skip)]
@@ -158,12 +163,23 @@ pub struct Streamed {
     pub reasoning_units: usize,
 }
 
+/// A compaction in flight (see [`Streamed::compacting`]).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LiveCompaction {
+    /// The view's estimated size when it started.
+    pub before: u64,
+    /// How long it has run, in ms, as of the snapshot.
+    pub elapsed: u64,
+}
+
 pub(crate) struct Inner {
     /// One active loop per branch; the token aborts it.
     pub running: HashMap<BranchId, CancellationToken>,
     /// What the model call in flight on a branch has streamed so far (the
     /// sum of its `llm.delta` pushes), until its Assistant node lands.
     pub streaming: HashMap<BranchId, Streamed>,
+    /// The compaction under way per branch: its size before and its start.
+    pub compacting: HashMap<BranchId, (u64, std::time::Instant)>,
     pub queue: HashMap<BranchId, Vec<Queued>>,
     /// Wake items queued but not yet seen by an LLM call.
     pub wake_pending: HashMap<BranchId, WakePending>,
@@ -206,6 +222,7 @@ impl Default for Inner {
         Self {
             running: HashMap::new(),
             streaming: HashMap::new(),
+            compacting: HashMap::new(),
             queue: HashMap::new(),
             wake_pending: HashMap::new(),
             storm: HashMap::new(),
@@ -428,8 +445,9 @@ impl Kernel {
     }
 
     /// The branches of `session` with a running loop, each with what its
-    /// model call in flight has streamed so far: a client opening the session
-    /// mid-turn starts from this and follows the `llm.delta` pushes.
+    /// model call in flight has streamed so far (and the compaction under way):
+    /// a client opening the session mid-turn starts from this and follows the
+    /// `llm.delta` pushes.
     pub fn live_turns(&self, session: &SessionId) -> Result<HashMap<BranchId, Streamed>> {
         let running: Vec<(BranchId, Streamed)> = {
             let inner = self.inner.lock().unwrap();
@@ -437,10 +455,16 @@ impl Kernel {
                 .running
                 .keys()
                 .map(|b| {
-                    (
-                        b.clone(),
-                        inner.streaming.get(b).cloned().unwrap_or_default(),
-                    )
+                    let mut streamed = inner.streaming.get(b).cloned().unwrap_or_default();
+                    streamed.compacting =
+                        inner
+                            .compacting
+                            .get(b)
+                            .map(|&(before, since)| LiveCompaction {
+                                before,
+                                elapsed: since.elapsed().as_millis() as u64,
+                            });
+                    (b.clone(), streamed)
                 })
                 .collect()
         };

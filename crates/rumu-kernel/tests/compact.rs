@@ -20,6 +20,8 @@ struct Scripted {
     replies: Mutex<VecDeque<Result<LlmResponse, LlmError>>>,
     seen: Mutex<Vec<(String, Vec<Node>)>>,
     context: Option<u64>,
+    /// When set, every call waits for a permit before replying.
+    gate: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl Scripted {
@@ -28,6 +30,7 @@ impl Scripted {
             replies: Mutex::new(replies.into()),
             seen: Mutex::new(vec![]),
             context,
+            gate: None,
         })
     }
 
@@ -51,6 +54,9 @@ impl Llm for Scripted {
             .lock()
             .unwrap()
             .push((system.to_owned(), nodes.to_vec()));
+        if let Some(gate) = &self.gate {
+            gate.acquire().await.unwrap().forget();
+        }
         self.replies
             .lock()
             .unwrap()
@@ -300,4 +306,37 @@ async fn compacting_by_hand_keeps_the_focus() {
     let data = compaction_of(path.last().unwrap()).unwrap();
     assert_eq!(data.reason, rumu_core::CompactReason::Manual);
     assert!(data.keep_from.is_some());
+}
+
+#[tokio::test]
+async fn a_compaction_under_way_shows_in_the_live_snapshot() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(2));
+    let llm = Arc::new(Scripted {
+        gate: Some(gate.clone()),
+        ..Arc::into_inner(Scripted::new(
+            None,
+            vec![reply("one", 0), reply("two", 0), summary()],
+        ))
+        .unwrap()
+    });
+    let (kernel, branch, mut rx) = setup(llm).await;
+    turn(&kernel, &branch, &mut rx, "first").await;
+    turn(&kernel, &branch, &mut rx, "second").await;
+    let session = kernel.branch_path(&branch).unwrap().0[0].session.clone();
+    kernel.compact(&branch, None).await.unwrap();
+    let started = loop {
+        let v = rx.recv().await.unwrap();
+        if v["method"] == "compact.started" {
+            break v;
+        }
+    };
+
+    let live = kernel.live_turns(&session).unwrap();
+    let compacting = live[&branch].compacting.as_ref().expect("compacting");
+    assert_eq!(json!(compacting.before), started["params"]["before"]);
+
+    gate.add_permits(1);
+    assert_eq!(wait_turn(&mut rx).await["method"], "turn.done");
+    let live = kernel.live_turns(&session).unwrap();
+    assert!(live.get(&branch).is_none_or(|s| s.compacting.is_none()));
 }

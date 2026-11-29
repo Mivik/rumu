@@ -370,10 +370,19 @@ impl Kernel {
         }) {
             return Ok(false);
         }
-        self.push(
-            "compact.started",
-            json!({ "branch": branch, "reason": reason, "before": before }),
-        );
+        // Under the lock, so `live_turns` agrees with the pushes; cleared
+        // on every way out.
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner
+                .compacting
+                .insert(branch.clone(), (before, std::time::Instant::now()));
+            self.push(
+                "compact.started",
+                json!({ "branch": branch, "reason": reason, "before": before }),
+            );
+        }
+        let clear = Clear(self, branch);
 
         let tail = at.map(|i| &view[i]);
         let ask = instruction(tail, focus);
@@ -470,13 +479,25 @@ impl Kernel {
             None,
         )
         .await?;
+        drop(clear);
         self.push(
             "compact.done",
             json!({ "branch": branch, "reason": reason, "before": before, "after": after }),
         );
         Ok(true)
     }
+}
 
+/// Drops a branch's live compaction (see [`Kernel::live_turns`]).
+struct Clear<'a>(&'a Kernel, &'a BranchId);
+
+impl Drop for Clear<'_> {
+    fn drop(&mut self) {
+        self.0.inner.lock().unwrap().compacting.remove(self.1);
+    }
+}
+
+impl Kernel {
     /// A summary from a transcript of `nodes`, without the branch's tools or
     /// prefix; cut in the middle when the window is too small for it.
     async fn standalone(

@@ -78,13 +78,17 @@ function fromSnapshot(live: LiveTurn, early: LlmDeltaPush[]): DeltaBuffer {
   return buf
 }
 
-/** Sync the busy flags and streaming buffers of a freshly loaded tree's
- *  branches with the server's running turns. */
+/** Sync the busy flags, streaming buffers and compactions under way of a
+ *  freshly loaded tree's branches with the server's running turns. */
 export function syncLive(tree: SessionTreeResult): void {
   for (const b of tree.branches) {
     const id: BranchId = b.id
     const live = tree.live[id]
     state.busy[id] = !!live
+    if (live?.compacting) {
+      const { before, elapsed } = live.compacting
+      state.compacting[id] = { since: Date.now() - elapsed, before }
+    } else delete state.compacting[id]
     if (!live) {
       delete state.deltas[id]
       continue
