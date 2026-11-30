@@ -87,7 +87,7 @@ const timing = computed(() => {
       <div
         v-for="(col, i) in cols"
         :key="col.c.node.id"
-        class="group relative flex min-w-1 flex-1 flex-col rounded-xs transition-colors first:ml-auto last:mr-auto hover:bg-surface-2"
+        class="group relative flex min-w-1 flex-1 flex-col rounded-xs transition-colors first:ms-auto last:me-auto hover:bg-surface-2"
         :class="[size === 'lg' ? 'max-w-10' : 'max-w-6', { 'ml-1.5': col.apart }]"
         @mouseenter="hovered = cols.length - 1 - i"
       >
