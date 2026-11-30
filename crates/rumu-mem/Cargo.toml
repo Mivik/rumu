@@ -1,0 +1,28 @@
+[package]
+name = "rumu-mem"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+description = "Thin stateless read-only CLI and MCP bridge for rumu memory over WebSocket."
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rumu-mem"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+
+[dev-dependencies]
+rumu-cards.workspace = true
+rumu-core.workspace = true
+rumu-plugins.workspace = true
+tempfile.workspace = true
