@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // Left column: the wordmark with the language key beside it, the landing,
-// library, assistants and projects entries, and the sessions in groups (a
-// two-level tree). By project, a session is in its project's group, or in
-// its assistant's when it has none; by time, in the stretch it was last
-// touched in, its project's chip on a second line. Sessions that need the
-// user can sit in a section of their own on top. Each group carries its
-// sessions, newest first, the newest few until "show more". Dropping a
-// session on another project's group moves it there, on its assistant's
-// group out of its project. At the foot, the connection status.
+// library, assistants and projects entries, and the sessions. "All" lists
+// them in groups (a two-level tree): a session is in its project's group,
+// or in its assistant's when it has none, and stays there whatever it is
+// doing (its dot says that). "Needs you" lists only the sessions that need
+// the user, newest first, each with its project's chip on a second line.
+// Each group carries its sessions, newest first, the newest few until "show
+// more". Dropping a session on another project's group moves it there, on
+// its assistant's group out of its project. At the foot, the connection
+// status.
 //
 // Alignment: the column pads 8px; session rows add 12px more, so every line
 // of text starts 20px in from the card's edge on both sides.
@@ -178,11 +179,11 @@ interface SessionRow {
   last: string
 }
 
-/** One group of the tree: a project, an assistant's sessions in none, a
- *  stretch of time, or the sessions that need the user. */
+/** One group of the tree: a project, an assistant's sessions in none, or
+ *  the sessions that need the user (the "needs you" list, headless). */
 interface Group {
   key: string
-  kind: 'project' | 'assistant' | 'time' | 'attention'
+  kind: 'project' | 'assistant' | 'attention'
   /** The project a dropped session moves into (`null`: out of its own). */
   projectId: string | null
   project: Project | null
@@ -247,7 +248,7 @@ function needsYou(s: SessionInfo): boolean {
 }
 
 /** The open session, when it needed the user as it was opened: it stays in
- *  their section until another is opened, so the row clicked there does not
+ *  their list until another is opened, so the row clicked there does not
  *  leave from under the pointer as the session is seen. */
 const held = ref<string | null>(null)
 watch(
@@ -259,26 +260,18 @@ watch(
   { flush: 'sync', immediate: true },
 )
 
-/** The sessions in the section on top: the others that need the user, and
- *  the open one held there. The open one never enters it: what it needs is
- *  in its composer. */
-const attention = computed(
-  () =>
-    new Set(
-      prefs.attentionFirst
-        ? sortedSessions.value
-            .filter((s) => s.id === held.value || (s.id !== state.sessionId && needsYou(s)))
-            .map((s) => s.id)
-        : [],
-    ),
+/** The "needs you" list: the others that need the user, and the open one
+ *  held there. The open one never enters it: what it needs is in its
+ *  composer. */
+const needing = computed(() =>
+  sortedSessions.value.filter((s) => s.id === held.value || (s.id !== state.sessionId && needsYou(s))),
 )
 
-/** By project: the groups with sessions, the latest activity first (projects
- *  and assistants alike), then the empty projects by name; sessions newest
+/** The groups with sessions, the latest activity first (projects and
+ *  assistants alike), then the empty projects by name; sessions newest
  *  first. A session is in its project's group when this client knows the
  *  project (one a model just made shows once the list is refreshed, a
- *  deleted one never), else in its assistant's. A session in the section on
- *  top still counts to its group's activity, so the groups stay put. */
+ *  deleted one never), else in its assistant's. */
 function byProject(): Group[] {
   const map = new Map<string, Group>()
   const group = (key: string, init: () => GroupInit): Group => {
@@ -314,7 +307,7 @@ function byProject(): Group[] {
   for (const s of sortedSessions.value) {
     const p = s.project ? projectOf(s) : null
     const g = p ? projectGroup(p, s.machine) : assistantGroup(s.assistant, s.machine)
-    if (!attention.value.has(s.id)) g.sessions.push(toRow(s))
+    g.sessions.push(toRow(s))
     g.activity = Math.max(g.activity, s.touched_at)
   }
   // The landing composer is a new session not created yet: its row sits in
@@ -340,49 +333,6 @@ function byProject(): Group[] {
   })
 }
 
-/** The stretches of the time view, newest first: the start of each (local
- *  midnights), the recent ones shown whole. */
-const STRETCHES = [
-  { key: 'today', days: 0, peek: Infinity },
-  { key: 'yesterday', days: 1, peek: Infinity },
-  { key: 'week', days: 7, peek: PEEK * 2 },
-  { key: 'month', days: 30, peek: PEEK * 2 },
-  { key: 'earlier', days: Infinity, peek: PEEK * 2 },
-] as const
-
-/** By time: the stretches with sessions, newest first. The unsent session
- *  sits on top of today. */
-function byTime(): Group[] {
-  const midnight = new Date(now.value).setHours(0, 0, 0, 0)
-  const groups: Group[] = STRETCHES.map((st) => ({
-    key: `@${st.key}`,
-    kind: 'time',
-    projectId: null,
-    project: null,
-    assistant: null,
-    machine: '',
-    name: STRETCH_NAMES[st.key],
-    peek: st.peek,
-    sessions: [],
-    activity: midnight - st.days * 86_400_000,
-    draft: false,
-  }))
-  for (const s of sortedSessions.value) {
-    if (attention.value.has(s.id)) continue
-    groups.find((g) => s.touched_at >= g.activity)?.sessions.push(toRow(s))
-  }
-  groups[0]!.draft = draftShown()
-  return groups.filter((g) => g.sessions.length || g.draft)
-}
-
-const STRETCH_NAMES = {
-  today: 'chat.sidebar.today',
-  yesterday: 'chat.sidebar.yesterday',
-  week: 'chat.sidebar.week',
-  month: 'chat.sidebar.month',
-  earlier: 'chat.sidebar.earlier',
-} as const satisfies Record<(typeof STRETCHES)[number]['key'], MessageKey>
-
 /** The landing composer is a new session not created yet: it shows as a row
  *  unless a boot is still resolving. Once written it stays while other
  *  sessions are open, until sent or emptied. */
@@ -390,36 +340,40 @@ function draftShown(): boolean {
   return !state.booting && (onLanding.value || landingWritten.value)
 }
 
-/** The groups in view: the section of sessions that need the user on top,
- *  then the chosen grouping. */
+/** The groups in view: every session by project, or the one list of those
+ *  that need the user. */
 const groups = computed<Group[]>(() => {
-  const list = prefs.sidebarGrouping === 'time' ? byTime() : byProject()
-  const needing = sortedSessions.value.filter((s) => attention.value.has(s.id))
-  if (!needing.length) return list
-  const top: Group = {
-    key: '@attention',
-    kind: 'attention',
-    projectId: null,
-    project: null,
-    assistant: null,
-    machine: '',
-    name: 'chat.sidebar.attention',
-    peek: Infinity,
-    sessions: needing.map(toRow),
-    activity: Infinity,
-    draft: false,
-  }
-  return [top, ...list]
+  if (prefs.sidebarView === 'all') return byProject()
+  return [
+    {
+      key: '@attention',
+      kind: 'attention',
+      projectId: null,
+      project: null,
+      assistant: null,
+      machine: '',
+      name: '',
+      peek: Infinity,
+      sessions: needing.value.map(toRow),
+      activity: Infinity,
+      draft: false,
+    },
+  ]
 })
 
-/** A group's name: a project's or assistant's own, else a message key. */
-function groupName(group: Group): string {
-  return group.kind === 'time' || group.kind === 'attention' ? t(group.name as MessageKey) : group.name
+/** How many sessions need the user, the open one aside. */
+const needCount = computed(() => needing.value.filter((s) => s.id !== state.sessionId).length)
+
+/** A collapsed group counts its sessions that need the user: open, their
+ *  dots say it. */
+function groupNeeds(group: Group): number {
+  if (!collapsed(group)) return 0
+  return group.sessions.filter((row) => row.s.id !== state.sessionId && needsYou(row.s)).length
 }
 
-/** Rows of a group outside its project's group carry the project's chip. */
+/** Rows of the "needs you" list carry their project's chip. */
 function chipped(group: Group, s: SessionInfo): boolean {
-  return (group.kind === 'time' || group.kind === 'attention') && (!!s.project || multiMachine.value)
+  return group.kind === 'attention' && (!!s.project || multiMachine.value)
 }
 
 /** Does a project's or assistant's group name its machine: every one
@@ -429,7 +383,7 @@ function namesMachine(group: Group): boolean {
 }
 
 function collapsed(group: Group): boolean {
-  return !!prefs.collapsedProjects[group.key]
+  return group.kind !== 'attention' && !!prefs.collapsedProjects[group.key]
 }
 
 function toggleGroup(group: Group): void {
@@ -731,52 +685,31 @@ const otherLocale = computed<Locale>(
       <span class="text-micro text-ink-3 tabular-nums">{{ state.projects.length }}</span>
     </button>
 
-    <!-- the list's heading, with how it is grouped -->
-    <div class="mt-2 flex flex-none items-center border-t border-line-soft pt-1.5 pr-1.5 pl-3">
-      <span class="flex-1 text-micro font-bold text-ink-3">{{ t('chat.sidebar.sessions') }}</span>
-      <Popover :label="t('chat.sidebar.listView')" placement="bottom-end" menu role="menu">
-        <template #trigger="{ open, toggle }">
-          <button
-            type="button"
-            class="icon-btn size-6"
-            :class="{ 'bg-surface-2 text-ink': open }"
-            :title="t('chat.sidebar.listView')"
-            :aria-label="t('chat.sidebar.listView')"
-            aria-haspopup="menu"
-            :aria-expanded="open"
-            @click="toggle"
+    <!-- which sessions the list shows -->
+    <div class="mt-2 flex flex-none border-t border-line-soft px-1 pt-2" role="tablist">
+      <div class="flex w-full gap-0.5 rounded-control bg-surface-2 p-0.5">
+        <button
+          v-for="v in ['all', 'inbox'] as const"
+          :key="v"
+          type="button"
+          role="tab"
+          :aria-selected="prefs.sidebarView === v"
+          class="flex flex-1 items-center justify-center gap-1.5 rounded-[7px] py-1 text-meta transition-colors duration-150"
+          :class="
+            prefs.sidebarView === v
+              ? 'bg-surface font-semibold text-ink shadow-soft'
+              : 'text-ink-3 hover:text-ink-2'
+          "
+          @click="prefs.sidebarView = v"
+        >
+          {{ t(v === 'all' ? 'chat.sidebar.all' : 'chat.sidebar.attention') }}
+          <span
+            v-if="v === 'inbox' && needCount"
+            class="min-w-4.5 rounded-full bg-brand px-1.5 text-micro leading-4.5 font-bold text-on-brand tabular-nums"
+            >{{ needCount }}</span
           >
-            <Icon name="view" :size="14" />
-          </button>
-        </template>
-        <template #default>
-          <button
-            v-for="g in ['project', 'time'] as const"
-            :key="g"
-            type="button"
-            role="menuitemradio"
-            :aria-checked="prefs.sidebarGrouping === g"
-            :class="MENU_ITEM"
-            @click="prefs.sidebarGrouping = g"
-          >
-            <span class="flex-1">{{
-              t(g === 'project' ? 'chat.sidebar.byProject' : 'chat.sidebar.byTime')
-            }}</span>
-            <Icon name="ok" :size="14" :class="prefs.sidebarGrouping === g ? 'text-ink' : 'invisible'" />
-          </button>
-          <div class="mx-1 my-1 h-px bg-line-soft/70" />
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            :aria-checked="prefs.attentionFirst"
-            :class="MENU_ITEM"
-            @click="prefs.attentionFirst = !prefs.attentionFirst"
-          >
-            <span class="flex-1">{{ t('chat.sidebar.attentionFirst') }}</span>
-            <Icon name="ok" :size="14" :class="prefs.attentionFirst ? 'text-ink' : 'invisible'" />
-          </button>
-        </template>
-      </Popover>
+        </button>
+      </div>
     </div>
 
     <!-- Groups slide as wholes when their order changes; otherwise each group's
@@ -796,6 +729,7 @@ const otherLocale = computed<Locale>(
         @drop="dropOn($event, group)"
       >
         <div
+          v-if="group.kind !== 'attention'"
           class="group/head flex items-stretch rounded-control transition-colors duration-150 hover:bg-surface-2/60"
         >
           <button
@@ -820,12 +754,18 @@ const otherLocale = computed<Locale>(
             />
             <!-- another machine's group names it on a second line -->
             <span class="flex min-w-0 flex-col">
-              <span class="truncate text-meta text-ink-2">{{ groupName(group) }}</span>
+              <span class="truncate text-meta text-ink-2">{{ group.name }}</span>
               <span v-if="namesMachine(group)" class="mt-1 self-start font-normal" :class="ROW_CHIP">
                 <Icon name="machine" :size="11" class="flex-none" />
                 <span class="truncate">{{ machineLabel(group.machine) }}</span>
               </span>
             </span>
+            <span
+              v-if="groupNeeds(group)"
+              class="mr-1 ml-auto flex-none rounded-full bg-brand-soft px-1.5 leading-4.5 text-brand-strong tabular-nums"
+              :title="t('chat.sidebar.attention')"
+              >{{ groupNeeds(group) }}</span
+            >
           </button>
           <div
             class="flex flex-none items-center gap-1 py-1.5 pr-1.5 transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover/head:opacity-100 pointer-fine:focus-within:opacity-100"
@@ -1026,6 +966,12 @@ const otherLocale = computed<Locale>(
             </span>
           </div>
         </TransitionGroup>
+        <p
+          v-if="group.kind === 'attention' && !group.sessions.length"
+          class="py-8 text-center text-meta text-ink-3"
+        >
+          {{ t('chat.sidebar.attentionEmpty') }}
+        </p>
         <button
           v-if="!collapsed(group) && group.sessions.length > group.peek"
           type="button"
