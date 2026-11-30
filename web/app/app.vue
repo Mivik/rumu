@@ -17,6 +17,7 @@ import PluginPanel from './components/plugins/PluginPanel.vue'
 import { openPanelOf } from './lib/plugins'
 import { openArtifact } from './lib/artifacts'
 import Toasts from './components/Toasts.vue'
+import SessionSearch from './components/chat/SessionSearch.vue'
 import StopConfirm from './components/chat/StopConfirm.vue'
 import Modal from './components/ui/Modal.vue'
 import { t } from './i18n'
@@ -55,7 +56,8 @@ const sheetPage = computed(() => (settingsDialog.value ? null : state.page))
 function onKey(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return
   if (state.drawers.length) return
-  if (settingsDialog.value) closePage()
+  if (layout.searchOpen) layout.searchOpen = false
+  else if (settingsDialog.value) closePage()
   else if (itemDialog()) leaveItem()
   else closePanels()
 }
@@ -166,6 +168,7 @@ onBeforeUnmount(() => {
       <SettingsPage modal />
     </Modal>
     <Lightbox />
+    <SessionSearch />
     <StopConfirm />
     <Toasts />
     <!-- a file dropped anywhere in the app lands in the composer -->

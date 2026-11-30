@@ -34,6 +34,15 @@
     "closeSettled": "Close settled",
     "markUnread": "Mark unread"
   },
+  "search": {
+    "label": "Search",
+    "placeholder": "Search session titles, projects and messages",
+    "recent": "Recently opened",
+    "sessions": "Sessions",
+    "messages": "Messages",
+    "none": "No matches",
+    "empty": "No recently opened sessions"
+  },
   "newSession": {
     "assistant": "Assistant",
     "project": "Project",

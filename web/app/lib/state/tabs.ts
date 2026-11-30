@@ -1,31 +1,47 @@
-// The sessions open as tabs above the chat, left to right, remembered in
-// this browser. Opening a session opens its tab (right of the one in view);
-// only closing the tab takes it off, so a session looked at stays at hand.
+// The sessions open as tabs above the chat, left to right, and the ones
+// opened lately, newest first (search lists them before anything is typed);
+// both remembered in this browser. Opening a session opens its tab (right of
+// the one in view); only closing the tab takes it off, so a session looked
+// at stays at hand.
 
 import { reactive, watch } from 'vue'
 import type { SessionId, SessionInfo } from '../types'
 
 const KEY = 'rumu.tabs'
+const RECENT_KEY = 'rumu.recent'
 
-function load(): SessionId[] {
+/** How many lately opened sessions are remembered. */
+const RECENT = 20
+
+function load(key: string): SessionId[] {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]')
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
     return Array.isArray(stored) ? stored.filter((x): x is string => typeof x === 'string') : []
   } catch {
     return []
   }
 }
 
-export const tabs = reactive<{ ids: SessionId[] }>({ ids: load() })
+export const tabs = reactive<{ ids: SessionId[]; recent: SessionId[] }>({
+  ids: load(KEY),
+  recent: load(RECENT_KEY),
+})
 
 watch(
   () => tabs.ids,
   (ids) => localStorage.setItem(KEY, JSON.stringify(ids)),
   { deep: true },
 )
+watch(
+  () => tabs.recent,
+  (ids) => localStorage.setItem(RECENT_KEY, JSON.stringify(ids)),
+  { deep: true },
+)
 
-/** Open `id`'s tab, right of `after`'s (at the end when that has none). */
+/** Open `id`'s tab, right of `after`'s (at the end when that has none),
+ *  and put it first among the lately opened. */
 export function addTab(id: SessionId, after: SessionId | null): void {
+  tabs.recent = [id, ...tabs.recent.filter((x) => x !== id)].slice(0, RECENT)
   if (tabs.ids.includes(id)) return
   const at = after ? tabs.ids.indexOf(after) : -1
   tabs.ids.splice(at < 0 ? tabs.ids.length : at + 1, 0, id)
@@ -40,9 +56,11 @@ export function dropTab(id: SessionId): SessionId | null {
   return tabs.ids[at] ?? tabs.ids[at - 1] ?? null
 }
 
-/** Keep only the tabs of sessions that still exist. */
+/** Keep only the tabs (and lately opened) of sessions that still exist. */
 export function pruneTabs(sessions: SessionInfo[]): void {
   const known = new Set(sessions.map((s) => s.id))
   const kept = tabs.ids.filter((id) => known.has(id))
   if (kept.length !== tabs.ids.length) tabs.ids = kept
+  const recent = tabs.recent.filter((id) => known.has(id))
+  if (recent.length !== tabs.recent.length) tabs.recent = recent
 }

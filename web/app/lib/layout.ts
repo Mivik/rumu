@@ -14,6 +14,8 @@ export const WIDE = '(min-width: 64rem)'
 
 export const layout = reactive({
   sidebarOpen: false,
+  /** The session search (Ctrl+K) is open. */
+  searchOpen: false,
   /** At the desktop breakpoint: the sidebar is static, and settings and an
    *  open project, workspace or assistant are dialogs over the desk. */
   wide: window.matchMedia(WIDE).matches,

@@ -582,6 +582,9 @@ const presence = computed(() => {
   return { live: false, offline: false, title: t('common.connected'), dot: 'bg-pine' }
 })
 
+/** The search's shortcut, as this platform writes it. */
+const searchKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+
 /** Two locales: the key names the one it switches to. */
 const LOCALE_KEYS: Record<Locale, string> = { en: 'EN', 'zh-CN': '中' }
 const otherLocale = computed<Locale>(
@@ -626,6 +629,14 @@ const otherLocale = computed<Locale>(
         <Icon name="plus" :size="16" />
       </span>
       {{ t('chat.sidebar.new') }}
+    </button>
+
+    <button class="mt-0.5" :class="navTone(null)" @click="layout.searchOpen = true">
+      <span class="flex size-5 flex-none items-center justify-center leading-0">
+        <Icon name="search" :size="16" />
+      </span>
+      <span class="flex-1">{{ t('chat.search.label') }}</span>
+      <kbd class="hidden font-mono text-micro text-ink-3 lg:inline">{{ searchKey }}</kbd>
     </button>
 
     <button

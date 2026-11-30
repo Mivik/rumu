@@ -34,6 +34,15 @@
     "closeSettled": "关闭已处理的",
     "markUnread": "标为未读"
   },
+  "search": {
+    "label": "搜索",
+    "placeholder": "搜索会话标题、项目和消息",
+    "recent": "最近打开",
+    "sessions": "会话",
+    "messages": "消息",
+    "none": "无匹配结果",
+    "empty": "暂无最近打开的会话"
+  },
   "newSession": {
     "assistant": "助手",
     "project": "项目",
