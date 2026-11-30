@@ -225,13 +225,14 @@ impl Kernel {
     /// arrives via pushes; the main line is returned immediately.
     pub async fn regenerate(
         self: &Arc<Self>,
+        session: &SessionId,
         node: &NodeId,
         choice: Choice,
         stop: bool,
     ) -> Result<Branch> {
         let n = self
             .store
-            .get_node(node)?
+            .get_node(session, node)?
             .ok_or_else(|| Error::NodeNotFound(node.clone()))?;
         let content = match &n.body {
             NodeBody::User { content } => content.clone(),
@@ -871,7 +872,9 @@ impl Kernel {
                                 // script's stops there, when the tool takes a
                                 // `timeout` (else the script's own bounds it).
                                 let model = matches!(caller, Caller::Model);
-                                let limit = background_tool
+                                // `task.wait` holds the turn on purpose.
+                                let waits = name == "invoke" && args["action"] == "task.wait";
+                                let limit = (background_tool && !waits)
                                     .then(|| {
                                         foreground_limit(&args, model || self.takes_timeout(&name))
                                     })

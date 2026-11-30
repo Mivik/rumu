@@ -343,6 +343,16 @@ impl Plugin for TestPlugin {
                     data: Some(Tagged { tag, v: 1, data }),
                 }));
             }
+            "wait_task" => {
+                // `task.wait` as the workspace plugin runs it, on the
+                // session's first task.
+                let id = cx.history().tasks(&cx.session)?[0].id.clone();
+                return Ok(match cx.wait_task(&id).await {
+                    Ok(Some(info)) => ToolOutput::ok(format!("finished: {}", info.status.label())),
+                    Ok(None) => ToolOutput::ok("user"),
+                    Err(e) => ToolOutput::err(e.to_string()),
+                });
+            }
             "kill" => {
                 // `task.kill` as the workspace plugin runs it.
                 let id = rumu_core::TaskId::from(args["id"].as_str().unwrap_or_default());
@@ -1252,7 +1262,7 @@ async fn regenerate_replays_the_prompt_attachments() {
         }),
         noop_tools(),
     ));
-    let (kernel, _llm, _s, branch) = setup(
+    let (kernel, _llm, s, branch) = setup(
         vec![plugin],
         vec![LlmResponse::text("first"), LlmResponse::text("again")],
     )
@@ -1277,7 +1287,7 @@ async fn regenerate_replays_the_prompt_attachments() {
         .id;
 
     let regenerated = kernel
-        .regenerate(&prompt_node, Default::default(), false)
+        .regenerate(&s, &prompt_node, Default::default(), false)
         .await
         .unwrap();
     let _ = collect_turn(&mut rx, regenerated.id.0.as_str()).await;
@@ -1698,7 +1708,7 @@ async fn retry_does_not_bypass_a_refused_prompt() {
         }),
         noop_tools(),
     ));
-    let (kernel, llm, _s, branch) = setup(vec![plugin], vec![LlmResponse::text("first")]).await;
+    let (kernel, llm, s, branch) = setup(vec![plugin], vec![LlmResponse::text("first")]).await;
 
     let (_, nodes, _) = run_turn(&kernel, &branch, "hello").await;
     let prompt = nodes
@@ -1711,7 +1721,7 @@ async fn retry_does_not_bypass_a_refused_prompt() {
 
     let mut rx = kernel.tap_pushes();
     let regenerated = kernel
-        .regenerate(&prompt, Default::default(), false)
+        .regenerate(&s, &prompt, Default::default(), false)
         .await
         .unwrap();
     let (done, _) = collect_turn(&mut rx, regenerated.id.0.as_str()).await;
@@ -2894,9 +2904,9 @@ async fn session_project_follows_the_main_line() {
     );
 
     // `fork_session` copies the project from the path it copies.
-    let copy = kernel.fork_session(&head).unwrap();
+    let copy = kernel.fork_session(&s.id, &head).unwrap();
     assert_eq!(copy.project.as_deref(), Some("proj-deck"));
-    let copy_none = kernel.fork_session(&root).unwrap();
+    let copy_none = kernel.fork_session(&s.id, &root).unwrap();
     assert_eq!(copy_none.project, None);
 }
 
@@ -3667,7 +3677,7 @@ async fn regenerate_moves_the_main_line() {
 
     let mut rx = kernel.tap_pushes();
     let regenerated = kernel
-        .regenerate(&prompt, Default::default(), false)
+        .regenerate(&session, &prompt, Default::default(), false)
         .await
         .unwrap();
     wait_turn(&mut rx, Some(regenerated.id.0.as_str())).await;
@@ -3984,7 +3994,7 @@ async fn fork_session_copies_the_path_into_a_new_session() {
         })
         .unwrap();
 
-    let forked = kernel.fork_session(&invoke.id).unwrap();
+    let forked = kernel.fork_session(&session.id, &invoke.id).unwrap();
     assert_ne!(forked.id, session.id);
     assert_eq!(forked.title, "hello", "the source session's title");
 
@@ -4043,7 +4053,7 @@ async fn fork_session_copies_the_path_into_a_new_session() {
         .expect("the turn made a tool call")
         .id
         .clone();
-    let err = kernel.fork_session(&with_calls).unwrap_err();
+    let err = kernel.fork_session(&session.id, &with_calls).unwrap_err();
     assert!(
         matches!(err, rumu_kernel::Error::UnsafeBranchPoint),
         "{err:#}"
@@ -4471,7 +4481,7 @@ async fn cancelled_steering_prompt_is_never_written() {
         noop_hooks(),
         noop_tools(),
     ));
-    let (kernel, llm, _s, branch) = setup(
+    let (kernel, llm, session, branch) = setup(
         vec![plugin],
         vec![
             LlmResponse::calls(vec![ToolCall::new("c1", "nap", json!({"ms": 250}))]),
@@ -4491,7 +4501,11 @@ async fn cancelled_steering_prompt_is_never_written() {
     kernel.prompt(&branch, "steer").await.unwrap();
     let queued = wait_push(&mut rx, |v| v["method"] == "prompt.queued", "prompt.queued").await;
     let node = NodeId::from(queued["params"]["node"].as_str().unwrap());
+    // A client opening the session now learns it from the snapshot.
+    let snapshot = kernel.queued_prompts(&session).unwrap();
+    assert_eq!(snapshot[&branch], [json!({"node": node, "text": "steer"})]);
     let content = kernel.cancel_queued(&branch, &node).unwrap();
+    assert!(kernel.queued_prompts(&session).unwrap().is_empty());
     assert_eq!(content.text, "steer");
     assert!(matches!(
         kernel.cancel_queued(&branch, &node),
@@ -6382,7 +6396,10 @@ async fn ask_side(
     text: &str,
 ) -> (rumu_core::Branch, Vec<Node>) {
     let mut rx = kernel.tap_pushes();
-    let side = kernel.side(main, quote, Content::text(text)).await.unwrap();
+    let side = kernel
+        .side(main, quote, Default::default(), Content::text(text))
+        .await
+        .unwrap();
     wait_turn(&mut rx, Some(side.id.0.as_str())).await;
     let (nodes, _) = kernel.branch_path(&side.id).unwrap();
     (side, nodes)
@@ -6439,7 +6456,9 @@ async fn side_question_forks_at_the_head_and_leaves_the_main_line_alone() {
         Err(rumu_kernel::Error::NotMainLine(_))
     ));
     assert!(matches!(
-        kernel.side(&side.id, None, Content::text("again")).await,
+        kernel
+            .side(&side.id, None, Default::default(), Content::text("again"))
+            .await,
         Err(rumu_kernel::Error::NotMainLine(_))
     ));
 }
@@ -6568,4 +6587,50 @@ async fn a_held_decision_waits_for_the_answer() {
     let (done, _) = collect_turn(&mut rx, &branch.0).await;
     assert_eq!(done["method"], "turn.done", "{done}");
     assert_eq!(tool_result(&kernel, &branch), "answered \"yes\"");
+}
+
+/// `task.wait` holds the turn until the task's note is queued: the note lands
+/// before the next model call of the same turn, and no wake turn follows.
+#[tokio::test]
+async fn waiting_on_a_task_holds_the_turn_until_its_note() {
+    let plugin = Arc::new(background_plugin(
+        "bg",
+        &["bgwork", "wait_task"],
+        vec![],
+        noop_hooks(),
+        noop_tools(),
+    ));
+    let (kernel, _llm, _session, branch) = setup(
+        vec![plugin],
+        vec![
+            LlmResponse::calls(vec![
+                ToolCall::new(
+                    "c1",
+                    "bgwork",
+                    json!({ "ms": 100, "out": "all done", "background": true }),
+                ),
+                ToolCall::new("c2", "wait_task", json!({})),
+            ]),
+            LlmResponse::text("got it"),
+        ],
+    )
+    .await;
+    kernel.set_wake_debounce(Duration::from_millis(10));
+
+    let (_, nodes, _) = run_turn(&kernel, &branch, "go").await;
+    let (text, err) = result_text(&nodes, "c2");
+    assert!(!err, "{text}");
+    assert_eq!(text, "finished: ok");
+    let at = |pred: &dyn Fn(&NodeBody) -> bool| nodes.iter().position(|n| pred(&n.body)).unwrap();
+    let note = at(&|b| {
+        matches!(b, NodeBody::Note { content, .. }
+        if content.decode::<TaskDone>().is_some())
+    });
+    let reply =
+        at(&|b| matches!(b, NodeBody::Assistant { content, .. } if content.text == "got it"));
+    assert!(note < reply);
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(task_note_count(&kernel.branch_path(&branch).unwrap().0), 1);
+    assert!(kernel.is_idle(&branch).unwrap());
 }

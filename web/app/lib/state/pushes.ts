@@ -33,6 +33,7 @@ import type {
 } from '../types'
 import { state } from './state'
 import { applyDelta } from './stream'
+import { machines } from '../machines'
 import { artifactOf } from '../artifacts'
 import {
   closeSession,
@@ -52,6 +53,7 @@ import { loadHead, loadPath } from './tree'
 import { toast } from './ui'
 import { LIVE_CHARS, appendTaskOutput, clipLive, resyncTaskWatch } from './taskOutput'
 import { t } from '../../i18n'
+import { notifyStatus, onNotifyClick } from '../notify'
 
 /** Did this node change the card library on disk? A write/edit records a
  * `card.use`; the memory hook records `card_update` notices for cards that
@@ -168,7 +170,8 @@ function onNodeAppended(p: NodeAppendedPush): void {
 /** A prompt accepted while the branch was busy; shown pending until written. */
 function onPromptQueued(p: PromptQueuedPush): void {
   const list = state.queuedPrompts[p.branch] ?? (state.queuedPrompts[p.branch] = [])
-  list.push({ id: p.node, text: p.text })
+  // the session's tree may already hold it
+  if (!list.some((q) => q.id === p.node)) list.push({ id: p.node, text: p.text })
 }
 
 function onLlmDelta(p: LlmDeltaPush): void {
@@ -221,6 +224,7 @@ function onBranchUpdated(p: BranchUpdatedPush): void {
 function onSessionUpdated(p: SessionUpdatedPush): void {
   const s = p.session
   const i = state.sessions.findIndex((x) => x.id === s.id)
+  notifyStatus(state.sessions[i], s)
   if (i >= 0) state.sessions[i] = s
   else state.sessions.push(s)
   // The model can create a project; learn it when a session names one.
@@ -360,6 +364,11 @@ export function startApp(): void {
 
   // Updates that landed while the tab was hidden are seen once it shows.
   document.addEventListener('visibilitychange', markSeen)
+  onNotifyClick((id) => {
+    state.page = null
+    if (id !== state.sessionId) void openSession(id)
+    else commitRoute('push')
+  })
 
   // Browser back/forward: show the page the address names, or reopen its
   // session (and view), or land. A page keeps the session beneath it.
@@ -376,8 +385,21 @@ export function startApp(): void {
   })
 
   rumu.start(async () => {
+    // A machine switch connects here: what opens next is the switch's to
+    // say (openSession), not the address's.
+    const switched = machines.switching
+    machines.switching = false
+    // The settings first on the serving machine: they list the machines, and
+    // the session the address names may be on one of them.
+    const settings = refreshSettings()
+    if (!machines.current) await settings
     await refreshLists()
-    void refreshSettings()
+    if (switched) {
+      if (state.page?.page === 'decks') void refreshLibrary()
+      resyncTaskWatch()
+      state.booting = false
+      return
+    }
     // A reconnect resyncs the open library; boot follows the session URL. A
     // URL naming an unknown session falls back to the landing page.
     if (state.page?.page === 'decks') void refreshLibrary()

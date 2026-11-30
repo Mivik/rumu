@@ -88,6 +88,63 @@ pub struct PluginInfo {
     pub settings: serde_json::Map<String, Value>,
 }
 
+/// A top-level directory of `@rumu` an external plugin serves
+/// (`@rumu:/<root>`): the file tools and `invoke` on paths under it become
+/// its `vfs/*` requests, with the path below the root.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct PluginMount {
+    /// Its name: one segment of letters, digits, `-` and `_`.
+    pub root: String,
+    /// One line on what it holds, shown in `list @rumu:/`.
+    pub about: String,
+}
+
+/// What a plugin answers `vfs/list` with: rumu lays it out the way every
+/// `@rumu` listing is (its doc, its entries, its actions).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct MountListing {
+    /// What the path holds, what may be written, what its entries are.
+    #[serde(default)]
+    #[ts(optional)]
+    pub doc: Option<String>,
+    #[serde(default)]
+    pub entries: Vec<MountEntry>,
+    /// What `invoke` can do to the object at this path.
+    #[serde(default)]
+    pub actions: Vec<MountAction>,
+}
+
+/// An entry of a [`MountListing`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct MountEntry {
+    pub name: String,
+    /// Shown with a trailing `/`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub dir: Option<bool>,
+    /// Shown after the name.
+    #[serde(default)]
+    #[ts(optional)]
+    pub about: Option<String>,
+}
+
+/// An action of a [`MountListing`]: run by `invoke` with its full name
+/// (`<type>.<action>`) and the path.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct MountAction {
+    pub name: String,
+    #[serde(default)]
+    pub about: String,
+    /// JSON Schema of its arguments object.
+    #[serde(default)]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub args: Option<Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
 pub struct ToolSpec {
@@ -441,6 +498,34 @@ pub trait History: Send + Sync {
     /// One kernel task plus its full buffered output (already annotated when
     /// the buffer dropped earlier text). `None` when no such task exists.
     fn task(&self, id: &TaskId) -> Result<Option<(TaskInfo, String)>>;
+    /// Full-text search over the nodes of `sessions` (any word of `query`):
+    /// the best `limit` hits, best first, and how many match in all.
+    fn search(&self, query: &str, sessions: &[SessionId], limit: usize) -> Result<HistoryHits>;
+    /// Every node id of `session` the search index knows.
+    fn indexed_nodes(&self, session: &SessionId) -> Result<Vec<String>>;
+}
+
+/// One node a [`History::search`] found.
+#[derive(Debug, Clone)]
+pub struct HistoryHit {
+    pub session: SessionId,
+    pub node: String,
+    pub at: crate::Timestamp,
+    /// `user`, `assistant`, `tool_result` or `note`.
+    pub kind: String,
+    /// The text that matched.
+    pub text: String,
+    pub score: f64,
+}
+
+/// What a [`History::search`] found.
+#[derive(Debug, Clone, Default)]
+pub struct HistoryHits {
+    pub hits: Vec<HistoryHit>,
+    /// How many nodes match in all.
+    pub total: usize,
+    /// The query's words as written, lowercased: what a snippet points at.
+    pub terms: Vec<String>,
 }
 
 /// One out-of-band post to a branch: effects to append, and whether the post
@@ -528,6 +613,10 @@ pub trait Runtime: History {
     /// Message the agent on `target` (see [`Cx::send`]).
     async fn send(&self, _target: &BranchId, _content: Content) -> Result<()> {
         Err(Error::msg("this host cannot message branches"))
+    }
+    /// Wait on the task `id` if `branch` owns it (see [`Cx::wait_task`]).
+    async fn wait_task(&self, _branch: &BranchId, _id: &TaskId) -> Result<Option<TaskInfo>> {
+        Err(Error::msg("this host has no tasks"))
     }
     /// Cancel the task `id` if `branch` owns it (see [`Cx::kill_task`]).
     async fn kill_task(&self, _branch: &BranchId, _id: &TaskId) -> Result<TaskInfo> {
@@ -723,6 +812,14 @@ impl Cx {
     /// storm guard. Who may message whom is the caller's to check.
     pub async fn send(&self, target: &BranchId, content: Content) -> Result<()> {
         self.runtime.send(target, content).await
+    }
+
+    /// Wait until the background task `id` (this branch's or one of its
+    /// sub-agents') has ended and its completion note is on its way, and
+    /// return its final status; `None` when the user messages this branch
+    /// first.
+    pub async fn wait_task(&self, id: &TaskId) -> Result<Option<TaskInfo>> {
+        self.runtime.wait_task(&self.branch, id).await
     }
 
     /// Cancel the background task `id` and return its final status. Only a

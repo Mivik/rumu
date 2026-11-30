@@ -69,6 +69,7 @@ import type { Attachment, Content, Node as TreeNode } from '../../lib/types'
 import { kindOf, sniffFile, typedText, uploadBlob, withLeadingAnchors } from '../../lib/attachments'
 import { composerFocus, editTarget as mainEdit, openLightbox, toast } from '../../lib/state/ui'
 import { askSide, openSide, quoteBlock } from '../../lib/state/side'
+import { enterBreaks } from '../../lib/util'
 import { dragging, setDropSink } from '../../lib/state/drops'
 import { runCommand } from '../../lib/plugins'
 import { useCommands, type Command } from '../../lib/state/commands'
@@ -122,7 +123,7 @@ const canSend = computed(
       quotes.value.length > 0 ||
       attachments.value.some((a) => a.status === 'done')),
 )
-const { matching, leading } = useCommands(computed(() => !!editTarget.value))
+const { matching, leading } = useCommands(computed(() => !!editTarget.value || !!view.side))
 /** The command the draft opens with, marked behind the writing. */
 const command = computed(() => (attachments.value.length ? null : leading(draft.value)))
 /** An input method is composing: its text is in the writing but not yet
@@ -308,16 +309,34 @@ function onClickCapture(e: MouseEvent): void {
 /** Unregisters this composer as the drop sink — and only this one. */
 let dropSinkOff: (() => void) | undefined
 
+/**
+ * Ctrl+/ (⌘/ on a Mac) puts the caret at the end of the writing. With a
+ * sub-agent or a side question open, the composer of the view the focus is
+ * in takes it, the chat's the rest; one hidden under a page never does.
+ */
+function onGlobalKey(e: KeyboardEvent): void {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
+  if (e.key !== '/' && e.code !== 'Slash') return
+  const el = textareaEl.value
+  if (!el?.checkVisibility()) return
+  if (!view.holds(document.activeElement ?? document.body)) return
+  e.preventDefault()
+  el.focus()
+  el.setSelectionRange(el.value.length, el.value.length)
+}
+
 onMounted(() => {
   // The window answers the drag (lib/state/drops), so a file dropped
   // anywhere in the app lands here.
   dropSinkOff = setDropSink((files) => void attachFiles(files))
   document.addEventListener('click', onTapAnywhere, true)
+  window.addEventListener('keydown', onGlobalKey)
 })
 
 onBeforeUnmount(() => {
   dropSinkOff?.()
   document.removeEventListener('click', onTapAnywhere, true)
+  window.removeEventListener('keydown', onGlobalKey)
   endEdit()
   for (const item of subDraft?.attachments ?? []) releaseAttachment(item)
 })
@@ -382,6 +401,26 @@ async function submit(): Promise<void> {
   const target = editTarget.value
   const origin = current.value
   const landing = !state.sessionId
+  // A side question's composer asks it: the first question opens it off
+  // the conversation's card (`askSide`), the rest follow up on its branch.
+  if (view.side) {
+    const quoted = quotes.value
+    const body = [...quoted.map(quoteBlock), text].filter(Boolean).join('\n\n')
+    draft.value = ''
+    quotes.value = []
+    attachments.value = []
+    const ok = await askSide(view.side, withLeadingAnchors(body, sentAttachments), {
+      attachments: sent,
+      model: view.model.value,
+    })
+    if (ok) for (const item of items) releaseAttachment(item)
+    else {
+      draft.value = text
+      quotes.value = quoted
+      attachments.value = items
+    }
+    return
+  }
   // `/compact [focus]` compacts the shown branch instead.
   const compact = /^\/compact(?:\s+([\s\S]*))?$/.exec(text)
   if (compact && !target && !items.length && state.sessionId) {
@@ -510,8 +549,10 @@ function onKeydown(e: KeyboardEvent): void {
     }
   }
   if (e.key !== 'Enter' || e.isComposing) return
-  // Only a bare Enter sends; Shift and Alt break the line instead.
-  if (!e.shiftKey && !e.altKey) {
+  // Only a bare Enter sends; Shift and Alt break the line instead. A touch
+  // keyboard's Enter breaks the line (the send key is a tap away), and
+  // Ctrl/Cmd+Enter sends from an attached keyboard.
+  if (enterBreaks() ? e.ctrlKey || e.metaKey : !e.shiftKey && !e.altKey) {
     e.preventDefault()
     submit()
   } else if (e.altKey) {
@@ -554,8 +595,9 @@ if (!view.sub) {
   )
   watch(composerFocus, () => void nextTick(focusComposer))
 }
-// a quote just went into this composer
+// a quote or a link just went into this composer
 watch(view.aside.focus, () => void nextTick(focusComposer))
+view.aside.draft = () => current.value
 
 /** Whom the message goes to: the sub-agent shown, the session's assistant,
  * or the one picked on the landing page. */
@@ -566,6 +608,7 @@ const recipient = computed(() => {
 })
 
 const placeholder = computed(() => {
+  if (view.side) return view.branch.value ? t('chat.side.followUp') : t('chat.side.placeholder')
   const name = recipient.value
   return isBusy.value
     ? t('chat.composer.steerPlaceholder', { name })
@@ -586,7 +629,7 @@ const sendLabel = computed(() =>
   <div
     ref="rootEl"
     class="composer relative mx-auto flex w-full max-w-[var(--col-max)] min-h-0 flex-col rounded-sheet"
-    :class="{ 'is-drag': dragging, 'is-btw': btw }"
+    :class="{ 'is-drag': dragging, 'is-btw': btw || !!view.side }"
     @pointerdown="onPress"
     @click.capture="onClickCapture"
     @focusin="engaged = true"

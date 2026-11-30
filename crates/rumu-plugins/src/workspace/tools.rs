@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::backend::{Backend, BackendError, ExecOutput, is_not_found, probe_uname};
+use super::backend::{Backend, BackendError, ExecOutput, is_not_found, probe_uname, sh_quote};
 use super::patch;
 use super::vfs::bad_scope;
 use super::watch::WatchArgs;
@@ -131,13 +131,13 @@ workspaces refuse writes and bash.\n\n\
 `@scratch` is this session's throwaway workspace on this machine, shared with its branches and \
 sub-agents and deleted with the session. Use it for scripts, downloads, clones and generated \
 files; what should outlive the session belongs in a card or a project workspace. Its \
-`.inbox/` is written by rumu (attachments, events): read it, don't change it.\n\n\
+`.inbox/` is written by rumu (attachments, events): read it, don't change it. In `bash` on this \
+machine, its directory is `$RUMU_SCRATCH_DIR`.\n\n\
 To give the user a page, document, diagram, code, image, audio or video to look at, or any file \
 to download, write it to a file (usually in \
 `@scratch`) and `show` it; `show` it again after a change for a new version. To put an image in \
 your reply itself, \
-write `![alt](<address>)` with the address of one already in the conversation: a `show`n file, \
-or an attachment's `@scratch:.inbox/…` copy; any other address shows as a link. For something \
+write `![alt](<workspace>:<path>)` with the image file's address. For something \
 interactive in the reply itself (a chart, a slider, a small calculator), write a ```widget \
 fence holding an HTML fragment: the web client runs it in place, sandboxed, as wide as the reply \
 and as tall as its content; the user can save it as a file. The user sees the widget, not its \
@@ -517,6 +517,24 @@ pub async fn snapshot_file(
         &abs,
     )
     .await
+}
+
+/// The bytes of the file at `abs` on `ws`'s machine, read as it is now
+/// outside any tool call (an image a reply names, on an ssh workspace: the
+/// server sends a local one straight from disk). Nothing is stored.
+pub async fn read_file(
+    ws: &Workspace,
+    abs: &Utf8TypedPathBuf,
+) -> std::result::Result<Vec<u8>, String> {
+    let backend = super::backend_for(&super::ssh_ctl_dir(), ws);
+    let bytes = backend.read_bytes(abs).await.map_err(|e| e.to_string())?;
+    if bytes.len() > ARTIFACT_MAX_BINARY_BYTES {
+        return Err(format!(
+            "{} bytes is over the {ARTIFACT_MAX_BINARY_BYTES}-byte limit",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
 }
 
 /// A page the user saved from a reply's widget, written into the branch's
@@ -1033,6 +1051,7 @@ impl WorkspacePlugin {
         };
         let effects = self.maybe_inject_agents(cx, &ws).await;
         let backend = self.backend_for(&ws);
+        let command = with_scratch_dir(state, &ws, &args.command);
         // Stream every chunk to the UI (tool.progress) / the task buffer
         // (task.progress), and to the watch. The kernel applies `timeout` to a
         // foreground call (moving it to the background); a background one
@@ -1045,13 +1064,13 @@ impl WorkspacePlugin {
             }
         };
         let exec: std::result::Result<ExecOutput, BackendError> = if let Some(watch) = &watch {
-            let exec = backend.exec(&args.command, &mut on_chunk);
+            let exec = backend.exec(&command, &mut on_chunk);
             match watch.run(exec, cx).await {
                 Ok(exec) => exec,
                 Err(ended) => return Ok(ToolOutput::ok(ended).with_effects(effects)),
             }
         } else {
-            backend.exec(&args.command, &mut on_chunk).await
+            backend.exec(&command, &mut on_chunk).await
         };
         match exec {
             Ok(out) => Ok(BashOutcome {
@@ -1120,6 +1139,9 @@ impl WorkspacePlugin {
             )));
         };
         let (node, at) = self.route(&abs, state, cx)?;
+        if let Some(out) = super::vfs::invoke_mounted(&at, &args.action, params.clone()).await {
+            return out;
+        }
         let Some(spec) = node.actions().iter().find(|a| a.name == args.action) else {
             return Err(super::vfs::not_here(&args.action, &abs, node));
         };
@@ -1201,6 +1223,30 @@ impl WorkspacePlugin {
         ));
         lines.join("\n")
     }
+}
+
+/// The variable a local `bash` finds the `@scratch` directory in.
+const SCRATCH_DIR_ENV: &str = "RUMU_SCRATCH_DIR";
+
+/// `command` with [`SCRATCH_DIR_ENV`] exported when it runs on this
+/// machine, where the scratch directory is: in bash `@scratch` is only a
+/// folder name. A command naming the variable creates the directory, as
+/// using the workspace does.
+fn with_scratch_dir(state: &PathState, ws: &Workspace, command: &str) -> String {
+    let scratch = state
+        .workspaces
+        .iter()
+        .find(|w| w.name == SCRATCH_WORKSPACE);
+    let Some(scratch) = scratch.filter(|_| ws.ssh.is_none()) else {
+        return command.to_owned();
+    };
+    if command.contains(SCRATCH_DIR_ENV) {
+        let _ = std::fs::create_dir_all(scratch.root.as_str());
+    }
+    format!(
+        "export {SCRATCH_DIR_ENV}={}\n{command}",
+        sh_quote(scratch.root.as_str())
+    )
 }
 
 /// The canonical display form of a real-workspace path.

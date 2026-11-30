@@ -25,6 +25,9 @@
     "byTime": "By time",
     "attentionFirst": "Needs you on top",
     "attention": "Needs you",
+    "machines": "Machines",
+    "machineOffline": "Offline",
+    "machineMismatch": "Other version · opens in a tab",
     "today": "Today",
     "yesterday": "Yesterday",
     "week": "Previous 7 days",
@@ -76,7 +79,8 @@
   },
   "message": {
     "more": "More",
-    "copyAddress": "Copy message address"
+    "copyAddress": "Copy message address",
+    "foldAbove": "Fold everything above"
   },
   "user": {
     "edit": "Edit message",
@@ -150,6 +154,9 @@
     "attachments": "{count} attachment | {count} attachments",
     "earlier": "Loading earlier messages…",
     "later": "Loading later messages…",
+    "folded": "{count} earlier turn folded | {count} earlier turns folded",
+    "foldedSome": "Earlier messages folded",
+    "unfold": "Show",
     "toStart": "Go to the start",
     "toEnd": "Go to the latest",
     "range": "Range",
@@ -290,7 +297,7 @@
     "close": "Close",
     "placeholder": "Ask…",
     "followUp": "Follow up…",
-    "bringBack": "Quote in chat",
+    "bringBack": "Link in chat",
     "failed": "Aside failed to send"
   },
   "command": {

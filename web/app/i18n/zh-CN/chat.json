@@ -25,6 +25,9 @@
     "byTime": "按时间",
     "attentionFirst": "待处理置顶",
     "attention": "待处理",
+    "machines": "机器",
+    "machineOffline": "离线",
+    "machineMismatch": "版本不同 · 新标签页打开",
     "today": "今天",
     "yesterday": "昨天",
     "week": "近 7 天",
@@ -76,7 +79,8 @@
   },
   "message": {
     "more": "更多",
-    "copyAddress": "复制消息地址"
+    "copyAddress": "复制消息地址",
+    "foldAbove": "折叠以上"
   },
   "user": {
     "edit": "编辑消息",
@@ -150,6 +154,9 @@
     "attachments": "{count} 个附件",
     "earlier": "正在加载更早的消息…",
     "later": "正在加载更新的消息…",
+    "folded": "已折叠前 {count} 轮",
+    "foldedSome": "已折叠更早的消息",
+    "unfold": "展开",
     "toStart": "回到开头",
     "toEnd": "跳到最新",
     "range": "范围",
@@ -290,7 +297,7 @@
     "close": "关闭",
     "placeholder": "提问…",
     "followUp": "追问…",
-    "bringBack": "引用到正文",
+    "bringBack": "链接到正文",
     "failed": "题外话发送失败"
   },
   "command": {

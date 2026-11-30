@@ -13,7 +13,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use futures_util::{SinkExt, StreamExt};
 use rumu_blob::Blobs;
 use rumu_cards::cards::default_mount_point;
@@ -37,7 +37,7 @@ use tracing::warn;
 use yawc::{Frame, HttpWebSocket, IncomingUpgrade, OpCode, Options};
 
 /// The largest message a client may send (axum's own ws default).
-const WS_MESSAGE_LIMIT: usize = 64 << 20;
+pub(crate) const WS_MESSAGE_LIMIT: usize = 64 << 20;
 
 /// The upload body limit: the largest ingest accepts, plus headroom for
 /// encoding overhead. Anything larger is axum's own 413.
@@ -133,6 +133,8 @@ pub struct AppState {
     pub blobs: Blobs,
     pub settings: Arc<Settings>,
     pub mcp: Arc<rumu_plugins::McpHub>,
+    /// Forwards requests to other machines (`remote.rs`).
+    pub http: reqwest::Client,
 }
 
 /// The built frontend. Debug builds read `web/dist` from disk, release builds
@@ -152,7 +154,9 @@ pub fn router(state: AppState, token: crate::auth::Token) -> Router {
             post(blob_upload).layer(DefaultBodyLimit::max(BLOB_BODY_LIMIT)),
         )
         .route("/blobs/{hash}", get(blob_get))
-        .route("/plugins/{name}/{*file}", get(plugin_file));
+        .route("/files/{session}", get(file_image))
+        .route("/plugins/{name}/{*file}", get(plugin_file))
+        .route("/m/{machine}/{*rest}", any(crate::remote::forward));
     crate::auth::protect(routes, token)
         .fallback(static_asset)
         .with_state(state)
@@ -319,10 +323,66 @@ async fn blob_get(
         .into_response()
 }
 
+/// `GET /files/{session}?path=<workspace>:<path>`: the image file at a
+/// workspace address, read as it is now (an image a reply names). The
+/// address needs only the registry, and the session for `@scratch`.
+/// Nothing is stored, and like every authorized response it is `no-store`:
+/// a new page reads it again, while a page reuses one image per URL, so a
+/// reply redrawn while streaming reads it once.
+async fn file_image(
+    State(state): State<AppState>,
+    Path(session): Path<String>,
+    Query(params): Query<HashMap<String, String>>,
+    req: axum::extract::Request,
+) -> Response {
+    let not_found = |e: String| (StatusCode::NOT_FOUND, e).into_response();
+    let Some(raw) = params.get("path") else {
+        return (StatusCode::BAD_REQUEST, "needs `path`").into_response();
+    };
+    // The session names its scratch directory: never a path of its own.
+    if session.is_empty()
+        || !session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return (StatusCode::BAD_REQUEST, "not a session id").into_response();
+    }
+    let mut workspaces = state.workspaces.list();
+    workspaces.push(state.workspaces.scratch(&SessionId::from(session.as_str())));
+    let addr = match rumu_core::resolve(raw, &workspaces, None) {
+        Ok(addr) => addr,
+        Err(e) => return not_found(e.to_string()),
+    };
+    let Some(ws) = workspaces.into_iter().find(|w| w.name == addr.ws) else {
+        return not_found(format!("`{raw}` is not a workspace file"));
+    };
+    let Some(mime) = rumu_core::media_type(addr.abs.file_name().unwrap_or(""))
+        .filter(|m| m.starts_with("image/"))
+    else {
+        return not_found(format!("`{raw}` is not an image file"));
+    };
+    if ws.is_local() {
+        serve_media(addr.abs.as_str().into(), mime, req)
+            .await
+            .unwrap_or_else(|e| not_found(e.to_string()))
+    } else {
+        match rumu_plugins::read_file(&ws, &addr.abs).await {
+            Ok(bytes) => (
+                [
+                    (CONTENT_TYPE, mime.to_owned()),
+                    (X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+                    (CONTENT_SECURITY_POLICY, "sandbox".to_owned()),
+                ],
+                bytes,
+            )
+                .into_response(),
+            Err(e) => not_found(e),
+        }
+    }
+}
+
 /// A blob served as the media type `mime` (one [`rumu_core::is_media_type`]
-/// accepts, none of which runs script on rumu's origin). Sandboxed like any
-/// blob, except a PDF: browsers refuse to open their viewer in a sandbox, and
-/// the viewer keeps a document's own script away from the page.
+/// accepts), by [`serve_media`].
 async fn blob_media(
     blobs: &Blobs,
     hash: &str,
@@ -333,23 +393,33 @@ async fn blob_media(
         Ok(path) => path,
         Err(e) => return blob_error(&e),
     };
-    let mut res = match tower_http::services::ServeFile::new(path)
-        .try_call(req)
-        .await
-    {
-        Ok(res) => res.map(axum::body::Body::new),
-        // tower-http 0.7 hands a missing file back as an error, not a 404.
+    match serve_media(path, mime, req).await {
+        Ok(res) => res,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return blob_error(&rumu_blob::Error::NotFound(hash.to_owned()));
+            blob_error(&rumu_blob::Error::NotFound(hash.to_owned()))
         }
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("reading blob: {e}") })),
-            )
-                .into_response();
-        }
-    };
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("reading blob: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+/// The file at `path` served as the media type `mime` (none of which runs
+/// script on rumu's origin), with Last-Modified and range requests so players
+/// can seek. Sandboxed, except a PDF: browsers refuse to open their viewer
+/// in a sandbox, and the viewer keeps a document's own script away from the
+/// page. tower-http 0.7 hands a missing file back as an error, not a 404.
+async fn serve_media(
+    path: std::path::PathBuf,
+    mime: &str,
+    req: axum::extract::Request,
+) -> std::io::Result<Response> {
+    let mut res = tower_http::services::ServeFile::new(path)
+        .try_call(req)
+        .await?
+        .map(axum::body::Body::new);
     let headers = res.headers_mut();
     headers.insert(
         CONTENT_TYPE,
@@ -359,7 +429,7 @@ async fn blob_media(
     if mime != "application/pdf" {
         headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
     }
-    res
+    Ok(res)
 }
 
 /// The error response of a blob route: `{"error": message}` with the status
@@ -391,6 +461,9 @@ async fn handle_socket(state: AppState, socket: HttpWebSocket) {
     });
 
     let mut feed = Feed::default();
+    // Links to the other machines this client talks to, made on its first
+    // frame for each.
+    let mut uplinks = HashMap::new();
     let mut sub = state.kernel.subscribe();
     'conn: loop {
         let due = feed.due.unwrap_or_else(Instant::now);
@@ -434,6 +507,14 @@ async fn handle_socket(state: AppState, socket: HttpWebSocket) {
                     let Some(Ok(text)) = frame.map(|f| String::from_utf8(f.into_payload().to_vec())) else {
                         break;
                     };
+                    // Another machine's: on to it, in order.
+                    if let Some((machine, out)) = crate::remote::target(&text) {
+                        let up = uplinks.entry(machine.clone()).or_insert_with(|| {
+                            crate::remote::uplink(state.clone(), machine, tx.clone())
+                        });
+                        let _ = up.send(out);
+                        continue;
+                    }
                     // Answered in order, not spawned: the pushes after the
                     // reply, and the requests after it, see the new filter.
                     if let Some(reply) = feed.control(&state.kernel, &text) {
@@ -775,7 +856,7 @@ async fn dispatch(state: &AppState, method: &str, p: &Value) -> Result<Value> {
     match method {
         // Liveness probe: the web sends it when the page comes back to the
         // foreground, to catch a socket that died while it was suspended.
-        "ping" => Ok(json!({})),
+        "ping" => Ok(json!({ "protocol": rumu_core::PROTOCOL })),
 
         "session.list" => Ok(json!(kernel.list_sessions()?)),
 
@@ -1156,6 +1237,14 @@ async fn dispatch(state: &AppState, method: &str, p: &Value) -> Result<Value> {
             let edit = parse_params(p)?;
             settings_edit(state, |s| s.set_plugin(edit))
         }
+        "settings.set_machine" => {
+            let edit = parse_params(p)?;
+            settings_edit(state, |s| s.set_machine(edit))
+        }
+        "settings.remove_machine" => {
+            let name = str_param(p, "name")?;
+            settings_edit(state, |s| s.remove_machine(name))
+        }
         "settings.remove_plugin" => {
             let name = str_param(p, "name")?;
             settings_edit(state, |s| s.remove_plugin(name))
@@ -1377,6 +1466,7 @@ which you can read, edit and `show`.",
                     (info.clone(), line, list, usage, agent_usage)
                 })?;
             let live = kernel.live_turns(&session.id)?;
+            let queued = kernel.queued_prompts(&session.id)?;
             Ok(json!({
                 "session": session,
                 "nodes": line.wire_nodes(),
@@ -1387,6 +1477,7 @@ which you can read, edit and `show`.",
                 "turns": line.turns,
                 "branches": branches,
                 "live": live,
+                "queued": queued,
                 "usage": usage,
                 "agent_usage": agent_usage,
             }))
@@ -1528,8 +1619,9 @@ which you can read, edit and `show`.",
         }
 
         "session.fork" => {
+            let session: SessionId = str_param(p, "session")?.into();
             let node: NodeId = str_param(p, "node")?.into();
-            let session = kernel.fork_session(&node)?;
+            let session = kernel.fork_session(&session, &node)?;
             Ok(json!({ "session": session }))
         }
 
@@ -1543,41 +1635,7 @@ which you can read, edit and `show`.",
 
         "prompt" => {
             let branch: BranchId = str_param(p, "branch")?.into();
-            // `attachments` (optional): stored-blob references, resolved
-            // server-side into full attachments — the wire is trusted for the
-            // hash and display name only. An unknown hash is a request error.
-            // Text may be empty when images ride along.
-            let mut attachments = Vec::new();
-            for a in p
-                .get("attachments")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let hash = a
-                    .get("hash")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| ServerError::MissingParam("attachments[].hash".into()))?;
-                let name = a.get("name").and_then(Value::as_str).map(str::to_owned);
-                attachments.push(state.blobs.describe(hash, name)?);
-            }
-            let text = p.get("text").and_then(Value::as_str).unwrap_or_default();
-            if text.is_empty() && attachments.is_empty() {
-                return Err(ServerError::MissingParam("text".into()));
-            }
-            // Each image also becomes a file in the session's `@scratch`, the
-            // path its projected label names, so tools can work on it.
-            if !attachments.is_empty() {
-                let session = kernel.session_of(&branch)?;
-                let root = state.workspaces.scratch(&session).root;
-                let scratch = std::path::Path::new(root.as_str());
-                for a in &attachments {
-                    state
-                        .blobs
-                        .copy_to(&a.hash, &scratch.join(a.scratch_path()))?;
-                }
-            }
-            let content = Content::text(text).with_attachments(attachments);
+            let content = prompt_content(state, &branch, p)?;
             // `model` (optional): the composer's pick, recorded where it
             // changes the branch.
             kernel.apply_choice(&branch, parse_params(p)?).await?;
@@ -1648,23 +1706,27 @@ which you can read, edit and `show`.",
             Ok(json!({ "branch": branch }))
         }
 
-        // A side question off the main line `branch`; `quote` (optional) is
-        // the passage `{ node, text }` it is about.
+        // A side question off `branch` (the main line or a sub-agent);
+        // `quote` (optional) is the passage `{ node, text }` it is about.
         "branch.side" => {
+            // `text`, `attachments` and `model` as `prompt` takes them.
             let branch: BranchId = str_param(p, "branch")?.into();
-            let text = str_param(p, "text")?;
+            let content = prompt_content(state, &branch, p)?;
             let quote = match p.get("quote") {
                 Some(q) if !q.is_null() => Some(parse_params(q)?),
                 _ => None,
             };
-            let side = kernel.side(&branch, quote, Content::text(text)).await?;
+            let side = kernel
+                .side(&branch, quote, parse_params(p)?, content)
+                .await?;
             Ok(json!({ "branch": side }))
         }
 
         "branch.regenerate" => {
+            let session: SessionId = str_param(p, "session")?.into();
             let node: NodeId = str_param(p, "node")?.into();
             let branch = kernel
-                .regenerate(&node, parse_params(p)?, stop_param(p))
+                .regenerate(&session, &node, parse_params(p)?, stop_param(p))
                 .await?;
             Ok(json!({ "branch": branch }))
         }
@@ -2012,6 +2074,44 @@ fn card_info(cards: &Cards, loaded: rumu_cards::cards::Loaded) -> rumu_cards::Ca
         link,
         meta: loaded.card.meta,
     }
+}
+
+/// A prompt's content from `prompt`'s params: `text` and `attachments`
+/// (optional stored-blob references, resolved server-side into full
+/// attachments — the wire is trusted for the hash and display name only; an
+/// unknown hash is a request error). Text may be empty when images ride
+/// along. Each image also becomes a file in the session's `@scratch`, the
+/// path its projected label names, so tools can work on it.
+fn prompt_content(state: &AppState, branch: &BranchId, p: &Value) -> Result<Content> {
+    let mut attachments = Vec::new();
+    for a in p
+        .get("attachments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let hash = a
+            .get("hash")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ServerError::MissingParam("attachments[].hash".into()))?;
+        let name = a.get("name").and_then(Value::as_str).map(str::to_owned);
+        attachments.push(state.blobs.describe(hash, name)?);
+    }
+    let text = p.get("text").and_then(Value::as_str).unwrap_or_default();
+    if text.is_empty() && attachments.is_empty() {
+        return Err(ServerError::MissingParam("text".into()));
+    }
+    if !attachments.is_empty() {
+        let session = state.kernel.session_of(branch)?;
+        let root = state.workspaces.scratch(&session).root;
+        let scratch = std::path::Path::new(root.as_str());
+        for a in &attachments {
+            state
+                .blobs
+                .copy_to(&a.hash, &scratch.join(a.scratch_path()))?;
+        }
+    }
+    Ok(Content::text(text).with_attachments(attachments))
 }
 
 fn str_param<'a>(p: &'a Value, key: &str) -> Result<&'a str> {

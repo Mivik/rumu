@@ -316,7 +316,8 @@ function onMoved(nextDeck: string, nextPath: string): void {
   width: min(680px, calc(100vw - 32px));
   max-width: none;
   /* a reading window, not a page: past 720px a tall card scrolls inside */
-  max-height: min(85dvh, 720px, calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  /* % of the viewport (its containing block), not dvh: see #__nuxt in main.css */
+  max-height: min(85%, 720px, calc(100% - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   margin: auto;
   padding: 0;
   overflow: hidden;

@@ -26,12 +26,14 @@ import type { FileRef } from '../generated/FileRef'
 import type { RevertFile } from '../generated/RevertFile'
 import type { RevertPlan } from '../generated/RevertPlan'
 import { activeDraft, dropDraft, landingWritten, pruneDrafts, storedAttachment } from './drafts'
+import { locate, machines, multiMachine, switchMachine } from '../machines'
 import { typedText } from '../attachments'
 import { currentPick, models } from './models'
 import { isUnseen } from './derived'
 import { state } from './state'
 import { fetchTree, findAgentChild, goToEnd, loadPath, moveHead, replaceTree } from './tree'
 import { takePlace } from './scrollPlace'
+import { forgetFold, noteOpened } from './fold'
 import { openAgentView } from './branchView'
 import { requestComposerFocus, toast, withStop } from './ui'
 import {
@@ -59,7 +61,8 @@ export async function refreshLists(): Promise<void> {
     state.workspaces = workspaces
     state.projects = projects
     state.sessions = sessions
-    pruneDrafts(sessions)
+    // Drafts of other machines' sessions are kept: those lists are not here.
+    if (!multiMachine.value) pruneDrafts(sessions)
     state.assistants = assistants
     if (!assistants.some((a) => a.id === state.assistant)) {
       state.assistant = defaultAssistant()
@@ -152,6 +155,16 @@ export function watchSession(id: SessionId | null): void {
 
 export async function openSession(id: SessionId, opts: { history?: OpenHistory } = {}): Promise<boolean> {
   const seq = ++openSeq
+  // On another machine: show that one first (its connection comes up and
+  // the store re-reads its lists), then open the session there.
+  if (multiMachine.value) {
+    const where = await locate(id)
+    if (seq !== openSeq) return false
+    if (where !== null && where !== machines.current) {
+      await switchMachine(where)
+      if (seq !== openSeq) return false
+    }
+  }
   watchSession(id)
   try {
     const tree = await fetchTree(id, takePlace(id)?.node)
@@ -164,6 +177,7 @@ export async function openSession(id: SessionId, opts: { history?: OpenHistory }
       state.panelBack = null
     }
     state.sessionId = tree.session.id
+    noteOpened(tree.session.id)
     viewAssistant(tree.session.assistant)
     replaceTree(tree)
     state.mainBranch = tree.session.main_branch
@@ -346,7 +360,10 @@ export function startSessionIn(project: string | null, assistant?: string): void
  */
 export async function forkSession(node: NodeId): Promise<void> {
   try {
-    const res = await rumu.request<{ session: SessionInfo }>('session.fork', { node })
+    const res = await rumu.request<{ session: SessionInfo }>('session.fork', {
+      session: state.session?.id,
+      node,
+    })
     await openSession(res.session.id)
   } catch (err) {
     toast('error', t('errors.forkSession'), (err as Error).message)
@@ -363,6 +380,7 @@ export function forgetSession(id: SessionId): void {
     commitRoute('replace')
   }
   dropDraft(id)
+  forgetFold(id)
 }
 
 /** Delete a session and its stored history for good. */
@@ -469,7 +487,12 @@ export async function regenerateFrom(nodeId: NodeId): Promise<void> {
   try {
     const choice = composerChoice()
     const res = await withStop((stop) =>
-      rumu.request<{ branch: Branch }>('branch.regenerate', { node: nodeId, ...choice, stop }),
+      rumu.request<{ branch: Branch }>('branch.regenerate', {
+        session: state.session?.id,
+        node: nodeId,
+        ...choice,
+        stop,
+      }),
     )
     if (!res) return
     settlePicks()

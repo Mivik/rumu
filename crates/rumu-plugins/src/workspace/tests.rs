@@ -1052,6 +1052,51 @@ async fn read_only_and_bash_behaviour() {
 /// which the first use creates, and files it writes are readable through
 /// `@scratch:`.
 #[tokio::test]
+async fn bash_finds_the_scratch_directory_in_rumu_scratch_dir() {
+    let home = tempfile::tempdir().unwrap();
+    let plugin = deck_plugin(home.path());
+    let host = FakeRuntime::arc();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let scratch = home.path().join("scratch/s1");
+    let local = |name: &str, root: &std::path::Path| Workspace {
+        name: name.into(),
+        ssh: None,
+        root: root.to_string_lossy().into_owned().into(),
+        read_only: false,
+    };
+    *host.state.lock().unwrap() = state_with(
+        vec![local("repo", &repo), local(SCRATCH_WORKSPACE, &scratch)],
+        Some("repo"),
+    );
+    let cx = host.cx();
+
+    // From another workspace, writing into it creates the directory.
+    let out = plugin
+        .call_tool(
+            "bash",
+            json!({ "command": "echo hi > \"$RUMU_SCRATCH_DIR/log\"" }),
+            &cx,
+        )
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{}", out.content.text);
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("log")).unwrap(),
+        "hi\n"
+    );
+
+    // A command not naming it leaves nothing behind.
+    std::fs::remove_dir_all(&scratch).unwrap();
+    let out = plugin
+        .call_tool("bash", json!({ "command": "true" }), &cx)
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{}", out.content.text);
+    assert!(!scratch.exists());
+}
+
+#[tokio::test]
 async fn bash_runs_in_the_scratch_workspace_and_creates_it() {
     let home = tempfile::tempdir().unwrap();
     let plugin = deck_plugin(home.path());
@@ -2155,6 +2200,32 @@ async fn session_listing_and_overview() {
     let lines: Vec<&str> = entries(&out.content.text).lines().collect();
     assert_eq!(lines.len(), 2, "{}", out.content.text);
     assert!(lines[1].contains("/branches/BEXP  task \"find the config file\""));
+
+    // A forked branch's read says where it forked (what came before is the
+    // parent's); the main line has no such line.
+    let read = |path: &'static str| {
+        let (plugin, cx) = (&plugin, &cx);
+        async move {
+            plugin
+                .call_tool("read", json!({ "path": path }), cx)
+                .await
+                .unwrap()
+        }
+    };
+    let out = read("@rumu:/sessions/01STESTSSESSION0000000000000/branches/BEXP").await;
+    assert!(
+        out.content
+            .text
+            .starts_with("forked from: @rumu:/sessions/01STESTSSESSION0000000000000/A1\n"),
+        "{}",
+        out.content.text
+    );
+    let out = read("@rumu:/sessions/01STESTSSESSION0000000000000/branches/BMAIN").await;
+    assert!(
+        !out.content.text.contains("forked from"),
+        "{}",
+        out.content.text
+    );
 
     // Unknown sessions error clearly.
     let out = plugin
@@ -3442,8 +3513,8 @@ async fn search_sessions_and_cards_by_scope() {
 }
 
 /// A spaceless CJK query still prints snippets (snippet terms come
-/// from the ranker's tokenizer, not `split_whitespace`), and a one-char
-/// query hits: explicit search indexes a run's chars.
+/// from the index's segmenter, not `split_whitespace`), and any word of the
+/// text hits. Matching is by word: one char of a word is no hit.
 #[tokio::test]
 async fn search_sessions_snippet_cjk_queries() {
     let host = FakeRuntime::arc();
@@ -3508,13 +3579,26 @@ async fn search_sessions_snippet_cjk_queries() {
     let out = plugin
         .call_tool(
             "search",
-            json!({ "query": "服", "scope": "@rumu:/sessions" }),
+            json!({ "query": "代理", "scope": "@rumu:/sessions" }),
             &cx,
         )
         .await
         .unwrap();
     assert!(
         hit_addrs(&out.content.text).contains(&format!("@rumu:/sessions/{sid}/U1")),
+        "{}",
+        out.content.text
+    );
+    let out = plugin
+        .call_tool(
+            "search",
+            json!({ "query": "服", "scope": "@rumu:/sessions" }),
+            &cx,
+        )
+        .await
+        .unwrap();
+    assert!(
+        hit_addrs(&out.content.text).is_empty(),
         "{}",
         out.content.text
     );
@@ -3857,7 +3941,9 @@ async fn task_read_renders_status_and_output() {
         listed.content.text.ends_with(
             "\n\nfiles:\n  output — its whole buffered output (then its result); page with \
              `offset`/`limit`\n\nactions:\n  task.kill() — cancel it (a command's whole process \
-             tree) and report how it ended"
+             tree) and report how it ended\n  task.wait(status?: string) — block until it ends, when \
+             you cannot go on without it; its note follows right after. A message from the user \
+             ends the wait"
         ),
         "{}",
         listed.content.text
@@ -4028,10 +4114,11 @@ async fn invoke_runs_declared_actions_and_explains_the_rest() {
         invoke(json!({ "action": "task.pause", "path": "@rumu:/tasks/t1" }))
             .await
             .unwrap(),
-        "no action `task.pause`; `@rumu:/tasks/t1` has `task.kill`; rumu's actions: \
+        "no action `task.pause`; `@rumu:/tasks/t1` has `task.kill`, `task.wait`; rumu's actions: \
          `deck.mount` on `@rumu:/decks/<name>`, `deck.unmount` on `@rumu:/decks/<name>`, \
          `session.create` on `@rumu:/sessions`, `session.wait` on `@rumu:/sessions/<sid>`, \
-         `branch.send` on `@rumu:/sessions/<sid>/branches/<bid>`, `task.kill` on `@rumu:/tasks/<id>`",
+         `branch.send` on `@rumu:/sessions/<sid>/branches/<bid>`, `task.kill` on `@rumu:/tasks/<id>`, \
+         `task.wait` on `@rumu:/tasks/<id>`",
     );
     // Arguments the action does not take come back with its schema.
     refused(
@@ -4058,7 +4145,10 @@ async fn builtin_workspace_entries_are_only_used() {
     let home = tempfile::tempdir().unwrap();
     let plugin = deck_plugin(home.path());
     let host = FakeRuntime::arc();
-    let scratch = ws(rumu_core::SCRATCH_WORKSPACE, "/scratch/s1");
+    // A real directory: using `@scratch` creates its root.
+    let root = home.path().join("scratch").join("s1");
+    let root = root.to_str().unwrap();
+    let scratch = ws(rumu_core::SCRATCH_WORKSPACE, root);
     *host.state.lock().unwrap() = state_with(vec![scratch], Some("@rumu"));
     let cx = host.cx();
     let out = plugin
@@ -4066,7 +4156,7 @@ async fn builtin_workspace_entries_are_only_used() {
         .await
         .unwrap();
     assert!(
-        out.content.text.contains("root: /scratch/s1"),
+        out.content.text.contains(&format!("root: {root}")),
         "{}",
         out.content.text
     );
@@ -6390,6 +6480,155 @@ async fn decks_are_created_and_renamed_by_writing() {
     assert!(
         !out.is_error,
         "an unchanged write is fine: {}",
+        out.content.text
+    );
+}
+
+/// A plugin mounting `@rumu:/notes`: a dict of notes, an action on each,
+/// and a search. A second plugin trying to mount `cards` is refused.
+const NOTES_PLUGIN: &str = r#"
+import json, sys
+
+notes = {"a": "alpha\nbeta\n"}
+
+def send(m):
+    sys.stdout.buffer.write((json.dumps(m) + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
+
+def out(text):
+    return {"content": {"text": text}, "is_error": False, "effects": []}
+
+def answer(m, p):
+    path = p["path"]
+    name = path.strip("/")
+    if m == "vfs/list":
+        if path == "/":
+            return {"doc": "Notes.", "entries": [{"name": n, "about": "a note"} for n in sorted(notes)]}
+        return {"entries": [], "actions": [{"name": "note.upper", "about": "upper-case it",
+            "args": {"type": "object", "properties": {"times": {"type": "integer"}}}}]}
+    if m == "vfs/read":
+        return None if path == "/" else out(notes[name])
+    if m == "vfs/write":
+        if p.get("from"):
+            notes[name] = notes.pop(p["from"].strip("/"))
+        else:
+            notes[name] = p["content"]
+        return f"wrote {name} for {p['branch'] is not None}"
+    if m == "vfs/delete":
+        del notes[name]
+        return "deleted"
+    if m == "vfs/search":
+        return "\n".join(n for n in notes if p["query"] in notes[n])
+    if m == "vfs/invoke":
+        if p["action"] != "note.upper":
+            raise KeyError(f"no action `{p['action']}` here")
+        notes[name] = notes[name].upper()
+        return "done"
+
+for line in sys.stdin.buffer:
+    req = json.loads(line)
+    m = req.get("method"); rid = req.get("id")
+    if rid is None:
+        continue
+    p = req.get("params") or {}
+    if m == "initialize":
+        root = sys.argv[1]
+        send({"jsonrpc": "2.0", "id": rid, "result": {"name": "", "mount": {"root": root, "about": "notes"}}})
+        continue
+    try:
+        send({"jsonrpc": "2.0", "id": rid, "result": answer(m, p)})
+    except KeyError as e:
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": e.args[0]}})
+"#;
+
+#[tokio::test]
+async fn plugin_mounts_serve_their_paths() {
+    let home = card_home();
+    std::fs::write(home.path().join("notes.py"), NOTES_PLUGIN).unwrap();
+    let external = crate::ExternalPlugins::new(home.path());
+    let command = |root: &str| rumu_core::PluginSettings {
+        command: vec!["python3".into(), "notes.py".into(), root.into()],
+        ..Default::default()
+    };
+    external.configure(&std::collections::BTreeMap::from([
+        ("notes".to_string(), command("notes")),
+        ("thief".to_string(), command("cards")),
+    ]));
+    external.settled().await;
+    let plugin = deck_plugin(home.path()).with_external(external.clone());
+    let host = FakeRuntime::arc();
+    *host.state.lock().unwrap() = state_with(vec![], Some(RUMU_WORKSPACE));
+    let cx = host.cx();
+    let call = |tool: &'static str, args: Value| {
+        let (plugin, cx) = (&plugin, &cx);
+        async move { plugin.call_tool(tool, args, cx).await.unwrap() }
+    };
+
+    // The root lists the mount after rumu's own; `cards` stays rumu's.
+    let out = call("list", json!({ "path": "@rumu:/" })).await;
+    assert!(
+        out.content.text.ends_with("\nworkspaces/ — the workspaces: the registry, then `@scratch` and `@rumu`\nnotes/ — notes (plugin `notes`)"),
+        "{}",
+        out.content.text
+    );
+    assert_eq!(external.mounts().len(), 1);
+
+    let out = call("list", json!({ "path": "@rumu:/notes" })).await;
+    assert_eq!(out.content.text, "Notes.\n\na — a note");
+    // A read the plugin answers with null is the listing.
+    let out = call("read", json!({ "path": "@rumu:/notes" })).await;
+    assert_eq!(out.content.text, "Notes.\n\na — a note");
+    let out = call("read", json!({ "path": "@rumu:/notes/a", "offset": 2 })).await;
+    assert_eq!(out.content.text, "beta");
+
+    let out = call("write", json!({ "path": "@rumu:/notes/b", "content": "x" })).await;
+    assert_eq!(out.content.text, "wrote b for True");
+    let out = call(
+        "edit",
+        json!({ "path": "@rumu:/notes/b", "old_string": "x", "new_string": "yz" }),
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content.text);
+    assert_eq!(out.content.text, "edited `@rumu:/notes/b` (1 replacement)");
+    let out = call(
+        "write",
+        json!({ "path": "@rumu:/notes/c", "content": "", "from": "@rumu:/notes/b" }),
+    )
+    .await;
+    assert_eq!(out.content.text, "wrote c for True");
+    let out = call("search", json!({ "query": "yz", "scope": "@rumu:/notes" })).await;
+    assert_eq!(out.content.text, "c");
+
+    // Its actions are listed with their signatures, and run by `invoke`.
+    let out = call("list", json!({ "path": "@rumu:/notes/c" })).await;
+    assert_eq!(
+        out.content.text,
+        "actions:\n  note.upper(times?: integer) — upper-case it"
+    );
+    let out = call(
+        "invoke",
+        json!({ "action": "note.upper", "path": "@rumu:/notes/c" }),
+    )
+    .await;
+    assert_eq!(out.content.text, "done");
+    let out = call("read", json!({ "path": "@rumu:/notes/c" })).await;
+    assert_eq!(out.content.text, "YZ");
+    // The plugin's errors reach the model as they are.
+    let out = call(
+        "invoke",
+        json!({ "action": "note.nope", "path": "@rumu:/notes/c" }),
+    )
+    .await;
+    assert!(out.is_error);
+    assert_eq!(out.content.text, "no action `note.nope` here");
+
+    let out = call("delete", json!({ "path": "@rumu:/notes/c" })).await;
+    assert_eq!(out.content.text, "deleted");
+    let out = call("list", json!({ "path": "@rumu:/elsewhere" })).await;
+    assert!(out.is_error);
+    assert!(
+        out.content.text.ends_with("/workspaces, /notes)"),
+        "{}",
         out.content.text
     );
 }

@@ -39,6 +39,13 @@ export function replaceTree(tree: SessionTreeResult): void {
   markSeam(tree)
   for (const b of tree.branches) state.branches[b.id] = b
   syncLive(tree)
+  // The pushes that wrote or took back a queued message may have been missed
+  // (another session or machine shown, a dropped link): the tree says.
+  if (tree.queued) {
+    state.queuedPrompts = {}
+    for (const [b, list] of Object.entries(tree.queued))
+      state.queuedPrompts[b] = list.map((q) => ({ id: q.node, text: q.text }))
+  }
 }
 
 /** How much of the main line a session opens on, and each step back loads
