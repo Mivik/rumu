@@ -8,6 +8,8 @@
   "deleteSession": "删除会话失败",
   "retitleSession": "重新生成标题失败",
   "renameSession": "重命名失败",
+  "markUnread": "标为未读失败",
+  "searchSessions": "搜索会话失败",
   "prompt": "发送消息失败",
   "abort": "停止失败",
   "killTasks": "停止后台任务失败",

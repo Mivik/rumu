@@ -26,6 +26,14 @@
     "all": "All",
     "attentionEmpty": "Nothing needs you"
   },
+  "tabs": {
+    "label": "Open sessions",
+    "menu": "Tab actions",
+    "close": "Close",
+    "closeOthers": "Close others",
+    "closeSettled": "Close settled",
+    "markUnread": "Mark unread"
+  },
   "newSession": {
     "assistant": "Assistant",
     "project": "Project",

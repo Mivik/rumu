@@ -1,8 +1,11 @@
 <script setup lang="ts">
 // Center column, the one paper sheet on the canvas: the shell around the
-// open session's view. The shell owns the header (who the session runs as,
-// its title, view tabs, and beside them the project it is in) and the
-// composer card at the foot (BranchChat); the view between them is the
+// open session's view. On wide screens the open sessions run as tabs along
+// its top edge (SessionTabs) and say which one is in view; below lg the
+// header carries the session's title and who it runs as instead. Under
+// them, the view tabs and, beside them, who the session runs as (wide) and
+// the project it is in. The composer card sits at the foot (BranchChat); the
+// view between them is the
 // conversation (ConversationView), the raw trajectory (TraceView), its usage
 // statistics (StatsView) or its sub-agents as a diagram (BranchGraph). The
 // content column is capped at --col-max (main.css), centered. On phones and
@@ -29,6 +32,7 @@ import ViewTabs from './ViewTabs.vue'
 import Welcome from './Welcome.vue'
 import SessionPickers from './SessionPickers.vue'
 import SessionProject from './SessionProject.vue'
+import SessionTabs from './SessionTabs.vue'
 import AssistantAvatar from '../brand/AssistantAvatar.vue'
 import RumuMark from '../brand/RumuMark.vue'
 import Icon from '../ui/Icon.vue'
@@ -50,8 +54,10 @@ const scope = computed(() => {
   <section
     class="sheet m-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-sheet bg-surface sm:m-3 lg:mx-0 lg:my-4"
   >
+    <!-- wide: the open sessions as tabs, in place of the title row -->
+    <SessionTabs class="max-lg:hidden" />
     <header class="flex-none px-4 sm:px-6" :class="{ 'border-b border-line-soft': state.sessionId }">
-      <div class="flex items-center gap-2" :class="state.sessionId ? 'min-h-14' : 'min-h-16'">
+      <div class="flex items-center gap-2 lg:hidden" :class="state.sessionId ? 'min-h-14' : 'min-h-16'">
         <!-- the sessions sidebar is a drawer below lg -->
         <button
           class="icon-btn -ml-1.5 size-8 flex-none lg:hidden"
@@ -113,9 +119,22 @@ const scope = computed(() => {
           </Transition>
         </span>
       </div>
-      <div v-if="state.sessionId" class="flex gap-4">
+      <div v-if="state.sessionId" class="flex gap-4 lg:pt-2">
         <ViewTabs class="flex-none" />
-        <SessionProject />
+        <span class="ml-auto flex min-w-0 items-center gap-1.5 pb-1.5">
+          <!-- wide, the title row is gone: who the session runs as sits here -->
+          <button
+            v-if="scope"
+            type="button"
+            class="scope-tag max-lg:hidden"
+            :title="scope.assistantName"
+            @click="openPage('assistants', scope.assistant)"
+          >
+            <AssistantAvatar :id="scope.assistant" :cat="scope.cat" :size="14" />
+            <span class="truncate">{{ scope.assistantName }}</span>
+          </button>
+          <SessionProject />
+        </span>
       </div>
     </header>
 

@@ -29,7 +29,8 @@ import { activeDraft, dropDraft, landingWritten, pruneDrafts, storedAttachment }
 import { locate, machines, multiMachine, switchMachine } from '../machines'
 import { typedText } from '../attachments'
 import { currentPick, models } from './models'
-import { isUnseen } from './derived'
+import { isUnseen, sessionStatus } from './derived'
+import { addTab, dropTab, pruneTabs, tabs } from './tabs'
 import { state } from './state'
 import { fetchTree, findAgentChild, goToEnd, loadPath, moveHead, replaceTree } from './tree'
 import { takePlace } from './scrollPlace'
@@ -61,8 +62,12 @@ export async function refreshLists(): Promise<void> {
     state.workspaces = workspaces
     state.projects = projects
     state.sessions = sessions
-    // Drafts of other machines' sessions are kept: those lists are not here.
-    if (!multiMachine.value) pruneDrafts(sessions)
+    // Drafts and tabs of other machines' sessions are kept: those lists
+    // are not here.
+    if (!multiMachine.value) {
+      pruneDrafts(sessions)
+      pruneTabs(sessions)
+    }
     state.assistants = assistants
     if (!assistants.some((a) => a.id === state.assistant)) {
       state.assistant = defaultAssistant()
@@ -176,6 +181,8 @@ export async function openSession(id: SessionId, opts: { history?: OpenHistory }
       state.taskDetail = null
       state.panelBack = null
     }
+    addTab(tree.session.id, state.sessionId)
+    keptUnread = null
     state.sessionId = tree.session.id
     noteOpened(tree.session.id)
     viewAssistant(tree.session.assistant)
@@ -199,13 +206,53 @@ export async function openSession(id: SessionId, opts: { history?: OpenHistory }
   }
 }
 
+/** The open session the user marked unread: it stays so while it is open. */
+let keptUnread: SessionId | null = null
+
 /** The open session is on screen: record that its updates are seen (a session
  *  never seen before starts being tracked). The server pushes the result. */
 export function markSeen(): void {
   const s = state.session
-  if (!s || document.visibilityState !== 'visible') return
+  if (!s || s.id === keptUnread || document.visibilityState !== 'visible') return
   if (s.seen_at != null && !isUnseen(s)) return
   rumu.request('session.seen', { session: s.id }).catch(() => {})
+}
+
+/** Put a session back among the unread (and in "needs you"); the open one
+ *  stays unread until it is opened again. */
+export async function markUnread(id: SessionId): Promise<void> {
+  if (id === state.sessionId) keptUnread = id
+  try {
+    await rumu.request('session.seen', { session: id, unseen: true })
+  } catch (err) {
+    toast('error', t('errors.markUnread'), (err as Error).message)
+  }
+}
+
+/** Close a session's tab; closing the one in view opens its neighbour, or
+ *  the landing page when it was the last. */
+export function closeTab(id: SessionId): void {
+  const next = dropTab(id)
+  if (id !== state.sessionId) return
+  if (next) void openSession(next)
+  else goHome()
+}
+
+/** Close every tab but `id`'s, opening it. */
+export function closeOtherTabs(id: SessionId): void {
+  tabs.ids = [id]
+  if (id !== state.sessionId) void openSession(id)
+}
+
+/** Close the tabs of the sessions nothing is left to do in: idle and seen,
+ *  the one in view aside. */
+export function closeSettledTabs(sessions: SessionInfo[]): void {
+  const settled = new Set(
+    sessions
+      .filter((s) => sessionStatus(s) === 'idle' && !isUnseen(s) && s.id !== state.sessionId)
+      .map((s) => s.id),
+  )
+  tabs.ids = tabs.ids.filter((id) => !settled.has(id))
 }
 
 /** Back to the landing page by intent (the wordmark was clicked), keeping the
@@ -375,6 +422,7 @@ export async function forkSession(node: NodeId): Promise<void> {
  * replaced so Back cannot reopen a dead session. */
 export function forgetSession(id: SessionId): void {
   state.sessions = state.sessions.filter((s) => s.id !== id)
+  dropTab(id)
   if (state.sessionId === id) {
     closeSession()
     commitRoute('replace')

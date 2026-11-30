@@ -19,7 +19,7 @@
 // in its last activity time, which turns into the row's menu on hover.
 import { computed, onUnmounted, onUpdated, ref, watch, type Directive } from 'vue'
 import { LOCALE_LABELS, SUPPORTED_LOCALES, locale, setLocale, t } from '../i18n'
-import type { Locale, MessageKey } from '../i18n'
+import type { Locale } from '../i18n'
 import {
   connected,
   deleteSession,
@@ -29,6 +29,7 @@ import {
   sessionStatus,
   landingAssistant,
   landingProject,
+  markUnread,
   moveSession,
   openLibrary,
   openSession,
@@ -65,6 +66,7 @@ import ProjectSeal from './brand/ProjectSeal.vue'
 import RumuCat from './brand/RumuCat.vue'
 import RumuMark from './brand/RumuMark.vue'
 import ConfirmPrompt from './ui/ConfirmPrompt.vue'
+import SessionDot from './ui/SessionDot.vue'
 import Icon from './ui/Icon.vue'
 import Popover from './ui/Popover.vue'
 
@@ -457,26 +459,6 @@ const waiting = computed(
     ),
 )
 
-type RowDot = 'waiting' | 'running' | 'failed' | 'background' | 'unseen'
-
-/** The dot left of a row's title, one at a time: what the session is doing,
- *  else activity not seen yet. The open session's composer asks for its
- *  decisions, so there it reads as running. */
-function rowDot(s: SessionInfo): RowDot | null {
-  const status = sessionStatus(s)
-  if (status === 'waiting') return s.id === state.sessionId ? 'running' : 'waiting'
-  if (status !== 'idle') return status
-  return s.id !== state.sessionId && isUnseen(s) ? 'unseen' : null
-}
-
-const ROW_DOT: Record<RowDot, { class: string; title: MessageKey }> = {
-  waiting: { class: 'size-2 bg-brand ring-3 ring-brand-soft', title: 'chat.ask.waiting' },
-  running: { class: 'dot-live dot-run size-1.5 bg-pine', title: 'common.working' },
-  failed: { class: 'size-1.5 bg-danger', title: 'chat.sidebar.failed' },
-  background: { class: 'size-1.5 bg-pine', title: 'chat.sidebar.background' },
-  unseen: { class: 'size-1.5 bg-brand', title: 'chat.sidebar.unseen' },
-}
-
 /** Titles are the title model's to write, so a session's can be redone. */
 const titledByModel = computed(() => models.settings?.titles === 'model' && !!models.settings.roles.title)
 
@@ -853,12 +835,7 @@ const otherLocale = computed<Locale>(
                 <!-- the dot's column, under the group's chevron: titles line up
                      whether a row has one or not -->
                 <span class="-mr-0.5 flex size-2 flex-none items-center justify-center">
-                  <span
-                    v-if="rowDot(row.s)"
-                    class="flex-none rounded-full"
-                    :class="ROW_DOT[rowDot(row.s)!].class"
-                    :title="t(ROW_DOT[rowDot(row.s)!].title)"
-                  />
+                  <SessionDot :session="row.s" />
                 </span>
                 <span class="min-w-0 flex-1 truncate">{{ row.s.title || t('common.untitled') }}</span>
                 <!-- the menu takes this place on hover -->
@@ -932,6 +909,16 @@ const otherLocale = computed<Locale>(
                     >
                       <Icon name="regenerate" :size="14" />
                       {{ t('chat.sidebar.retitle') }}
+                    </button>
+                    <button
+                      v-if="!isUnseen(row.s)"
+                      type="button"
+                      role="menuitem"
+                      class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                      @click="(close(), markUnread(row.s.id))"
+                    >
+                      <Icon name="unread" :size="14" />
+                      {{ t('chat.tabs.markUnread') }}
                     </button>
                     <button
                       type="button"

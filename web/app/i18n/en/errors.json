@@ -8,6 +8,8 @@
   "deleteSession": "Couldn't delete session",
   "retitleSession": "Couldn't regenerate the title",
   "renameSession": "Couldn't rename the session",
+  "markUnread": "Couldn't mark the session unread",
+  "searchSessions": "Couldn't search the sessions",
   "prompt": "Couldn't send message",
   "abort": "Couldn't stop rumu",
   "killTasks": "Couldn't stop the background tasks",

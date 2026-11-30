@@ -23,7 +23,7 @@ function pick(to: string | null, close: () => void): void {
 </script>
 
 <template>
-  <span class="ml-auto flex min-w-0 items-center gap-1 pb-1.5">
+  <span class="flex min-w-0 items-center gap-1">
     <button
       v-if="id"
       type="button"
