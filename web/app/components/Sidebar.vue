@@ -17,7 +17,7 @@
 // landing page, as does the new-session button. The open session is a
 // bordered sheet of paper on this one; the rest are plain lines. Each row ends
 // in its last activity time, which turns into the row's menu on hover.
-import { computed, onUnmounted, onUpdated, ref, watch, type Directive } from 'vue'
+import { computed, nextTick, onUnmounted, onUpdated, ref, watch, type Directive } from 'vue'
 import { LOCALE_LABELS, SUPPORTED_LOCALES, locale, setLocale, t } from '../i18n'
 import type { Locale } from '../i18n'
 import {
@@ -342,26 +342,48 @@ function draftShown(): boolean {
   return !state.booting && (onLanding.value || landingWritten.value)
 }
 
-/** The groups in view: every session by project, or the one list of those
- *  that need the user. */
-const groups = computed<Group[]>(() => {
-  if (prefs.sidebarView === 'all') return byProject()
-  return [
-    {
-      key: '@attention',
-      kind: 'attention',
-      projectId: null,
-      project: null,
-      assistant: null,
-      machine: '',
-      name: '',
-      peek: Infinity,
-      sessions: needing.value.map(toRow),
-      activity: Infinity,
-      draft: false,
-    },
-  ]
-})
+/** The groups: the one list of sessions that need the user, then every
+ *  session by project. Both stay rendered and the switch only shows one or
+ *  the other, through a data attribute on the list's wrapper and CSS: a
+ *  switch read inside the list re-renders every group (each keeps its rows
+ *  in a TransitionGroup, which measures them all on an update), and
+ *  building the whole tree anew was worse still. */
+const groups = computed<Group[]>(() => [
+  {
+    key: '@attention',
+    kind: 'attention',
+    projectId: null,
+    project: null,
+    assistant: null,
+    machine: '',
+    name: '',
+    peek: Infinity,
+    sessions: needing.value.map(toRow),
+    activity: Infinity,
+    draft: false,
+  },
+  ...byProject(),
+])
+
+/** Hides a group outside the view shown (its wrapper's `data-view`). */
+function viewClass(group: Group): string {
+  return group.kind === 'attention'
+    ? 'group-data-[view=all]/list:hidden'
+    : 'group-data-[view=inbox]/list:hidden'
+}
+
+/** The list scrolls apart in each view, as if each had its own. */
+const scroller = ref<{ $el: HTMLElement } | null>(null)
+const scrolled: Record<string, number> = {}
+watch(
+  () => prefs.sidebarView,
+  (view, before) => {
+    const el = scroller.value?.$el
+    if (!el) return
+    scrolled[before] = el.scrollTop
+    void nextTick(() => (el.scrollTop = scrolled[view] ?? 0))
+  },
+)
 
 /** How many sessions need the user, the open one aside. */
 const needCount = computed(() => needing.value.filter((s) => s.id !== state.sessionId).length)
@@ -707,283 +729,286 @@ const otherLocale = computed<Locale>(
 
     <!-- Groups slide as wholes when their order changes; otherwise each group's
          rows see only their own displacement and fly across the column. -->
-    <TransitionGroup
-      tag="div"
-      class="scroll-fade -mx-2 flex flex-1 flex-col gap-1 overflow-y-auto px-2 pt-2 pb-3"
-      :move-class="moveClass"
-    >
-      <section
-        v-for="group in groups"
-        :key="group.key"
-        class="flex flex-col gap-0.5 rounded-control transition-colors duration-150"
-        :class="{ 'bg-brand-soft/40 ring-1 ring-brand/25': dragOver === group.key }"
-        @dragover="overGroup($event, group)"
-        @dragleave="leaveGroup($event, group)"
-        @drop="dropOn($event, group)"
+    <div class="group/list -mx-2 flex min-h-0 flex-1 flex-col" :data-view="prefs.sidebarView">
+      <TransitionGroup
+        ref="scroller"
+        tag="div"
+        class="scroll-fade flex flex-1 flex-col gap-1 overflow-y-auto px-2 pt-2 pb-3"
+        :move-class="moveClass"
       >
-        <div
-          v-if="group.kind !== 'attention'"
-          class="group/head flex items-stretch rounded-control transition-colors duration-150 hover:bg-surface-2/60"
+        <section
+          v-for="group in groups"
+          :key="group.key"
+          class="flex flex-col gap-0.5 rounded-control transition-colors duration-150"
+          :class="[viewClass(group), { 'bg-brand-soft/40 ring-1 ring-brand/25': dragOver === group.key }]"
+          @dragover="overGroup($event, group)"
+          @dragleave="leaveGroup($event, group)"
+          @drop="dropOn($event, group)"
         >
-          <button
-            type="button"
-            class="flex min-w-0 flex-1 items-center gap-1 py-1.5 pl-1.5 text-left text-micro font-bold text-ink-3"
-            :aria-expanded="!collapsed(group)"
-            @click="toggleGroup(group)"
+          <div
+            v-if="group.kind !== 'attention'"
+            class="group/head flex items-stretch rounded-control transition-colors duration-150 hover:bg-surface-2/60"
           >
-            <Icon
-              name="chevron"
-              :size="12"
-              class="flex-none transition-transform duration-150"
-              :class="{ 'rotate-90': !collapsed(group) }"
-            />
-            <ProjectSeal v-if="group.project" :project="group.project" :size="16" class="mr-0.5" />
-            <AssistantAvatar
-              v-else-if="group.assistant"
-              :id="group.assistant"
-              :cat="groupCat(group)"
-              :size="16"
-              class="mr-0.5"
-            />
-            <!-- another machine's group names it on a second line -->
-            <span class="flex min-w-0 flex-col">
-              <span class="truncate text-meta text-ink-2">{{ group.name }}</span>
-              <span v-if="namesMachine(group)" class="mt-1 self-start font-normal" :class="ROW_CHIP">
-                <Icon name="machine" :size="11" class="flex-none" />
-                <span class="truncate">{{ machineLabel(group.machine) }}</span>
+            <button
+              type="button"
+              class="flex min-w-0 flex-1 items-center gap-1 py-1.5 pl-1.5 text-left text-micro font-bold text-ink-3"
+              :aria-expanded="!collapsed(group)"
+              @click="toggleGroup(group)"
+            >
+              <Icon
+                name="chevron"
+                :size="12"
+                class="flex-none transition-transform duration-150"
+                :class="{ 'rotate-90': !collapsed(group) }"
+              />
+              <ProjectSeal v-if="group.project" :project="group.project" :size="16" class="mr-0.5" />
+              <AssistantAvatar
+                v-else-if="group.assistant"
+                :id="group.assistant"
+                :cat="groupCat(group)"
+                :size="16"
+                class="mr-0.5"
+              />
+              <!-- another machine's group names it on a second line -->
+              <span class="flex min-w-0 flex-col">
+                <span class="truncate text-meta text-ink-2">{{ group.name }}</span>
+                <span v-if="namesMachine(group)" class="mt-1 self-start font-normal" :class="ROW_CHIP">
+                  <Icon name="machine" :size="11" class="flex-none" />
+                  <span class="truncate">{{ machineLabel(group.machine) }}</span>
+                </span>
               </span>
-            </span>
-            <span
-              v-if="groupNeeds(group)"
-              class="mr-1 ml-auto flex-none rounded-full bg-brand-soft px-1.5 leading-4.5 text-brand-strong tabular-nums"
-              :title="t('chat.sidebar.attention')"
-              >{{ groupNeeds(group) }}</span
-            >
-          </button>
-          <div
-            class="flex flex-none items-center gap-1 py-1.5 pr-1.5 transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover/head:opacity-100 pointer-fine:focus-within:opacity-100"
-          >
-            <button
-              v-if="group.kind === 'project' || group.kind === 'assistant'"
-              type="button"
-              class="icon-btn size-6"
-              :title="t('chat.sidebar.newSession')"
-              :aria-label="t('chat.sidebar.newSession')"
-              @click.stop="newIn(group)"
-            >
-              <Icon name="plus" :size="14" />
+              <span
+                v-if="groupNeeds(group)"
+                class="mr-1 ml-auto flex-none rounded-full bg-brand-soft px-1.5 leading-4.5 text-brand-strong tabular-nums"
+                :title="t('chat.sidebar.attention')"
+                >{{ groupNeeds(group) }}</span
+              >
             </button>
-            <button
-              v-if="group.project"
-              type="button"
-              class="icon-btn size-6"
-              :title="t('chat.sidebar.projectSettings')"
-              :aria-label="t('chat.sidebar.projectSettings')"
-              @click.stop="openGroupSettings(group)"
+            <div
+              class="flex flex-none items-center gap-1 py-1.5 pr-1.5 transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover/head:opacity-100 pointer-fine:focus-within:opacity-100"
             >
-              <Icon name="settings" :size="13" />
-            </button>
+              <button
+                v-if="group.kind === 'project' || group.kind === 'assistant'"
+                type="button"
+                class="icon-btn size-6"
+                :title="t('chat.sidebar.newSession')"
+                :aria-label="t('chat.sidebar.newSession')"
+                @click.stop="newIn(group)"
+              >
+                <Icon name="plus" :size="14" />
+              </button>
+              <button
+                v-if="group.project"
+                type="button"
+                class="icon-btn size-6"
+                :title="t('chat.sidebar.projectSettings')"
+                :aria-label="t('chat.sidebar.projectSettings')"
+                @click.stop="openGroupSettings(group)"
+              >
+                <Icon name="settings" :size="13" />
+              </button>
+            </div>
           </div>
-        </div>
 
-        <!-- the unsent new session: a row now, a session once a prompt is sent -->
-        <button
-          v-if="group.draft && !collapsed(group)"
-          type="button"
-          :aria-current="onLanding ? 'page' : undefined"
-          class="flex w-full min-w-0 items-center rounded-control border py-2 pr-1 pl-5.5 text-left text-secondary transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-brand/25"
-          :class="
-            onLanding
-              ? 'border-line bg-surface-2 font-bold text-ink shadow-soft'
-              : 'border-transparent text-ink-2 hover:bg-surface-2/60 hover:text-ink'
-          "
-          @click="openDraft"
-        >
-          <span class="min-w-0 flex-1 truncate">{{ t('chat.sidebar.newSession') }}</span>
-        </button>
-
-        <TransitionGroup
-          v-if="!collapsed(group)"
-          tag="div"
-          class="flex flex-col gap-0.5 pb-1"
-          :move-class="moveClass"
-          enter-active-class="transition duration-300 ease-soft"
-          enter-from-class="-translate-y-1 opacity-0"
-        >
-          <div
-            v-for="row in shown(group)"
-            :key="row.s.id"
-            :draggable="here(row.s) && renaming?.id !== row.s.id"
-            class="group relative flex w-full min-w-0 items-center rounded-control border text-left text-secondary transition-[background-color,border-color,color,box-shadow] duration-200 has-[[aria-expanded=true]]:bg-surface-2/60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand/25"
+          <!-- the unsent new session: a row now, a session once a prompt is sent -->
+          <button
+            v-if="group.draft && !collapsed(group)"
+            type="button"
+            :aria-current="onLanding ? 'page' : undefined"
+            class="flex w-full min-w-0 items-center rounded-control border py-2 pr-1 pl-5.5 text-left text-secondary transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-brand/25"
             :class="
-              row.s.id === state.sessionId && !state.page
+              onLanding
                 ? 'border-line bg-surface-2 font-bold text-ink shadow-soft'
                 : 'border-transparent text-ink-2 hover:bg-surface-2/60 hover:text-ink'
             "
-            @dragstart="startDrag($event, row.s)"
-            @dragend="endDrag"
+            @click="openDraft"
           >
-            <span v-if="renaming?.id === row.s.id" class="flex min-w-0 flex-1 py-1 pr-2.5 pl-4">
-              <input
-                v-model="renameText"
-                v-select
-                type="text"
-                class="w-full min-w-0 px-1.5 py-0.5 font-sans text-secondary font-normal"
-                :aria-label="t('chat.sidebar.rename')"
-                autocomplete="off"
-                spellcheck="false"
-                @keydown="onRenameKey"
-                @blur="endRename(true)"
-              />
-            </span>
-            <button
-              v-else
-              class="flex min-w-0 flex-1 flex-col py-2 pr-2.5 pl-2 text-left outline-none pointer-coarse:pr-10"
-              :aria-current="row.s.id === state.sessionId && !state.page ? 'page' : undefined"
-              @click="pickSession(row.s.id)"
+            <span class="min-w-0 flex-1 truncate">{{ t('chat.sidebar.newSession') }}</span>
+          </button>
+
+          <TransitionGroup
+            v-if="!collapsed(group)"
+            tag="div"
+            class="flex flex-col gap-0.5 pb-1"
+            :move-class="moveClass"
+            enter-active-class="transition duration-300 ease-soft"
+            enter-from-class="-translate-y-1 opacity-0"
+          >
+            <div
+              v-for="row in shown(group)"
+              :key="row.s.id"
+              :draggable="here(row.s) && renaming?.id !== row.s.id"
+              class="group relative flex w-full min-w-0 items-center rounded-control border text-left text-secondary transition-[background-color,border-color,color,box-shadow] duration-200 has-[[aria-expanded=true]]:bg-surface-2/60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand/25"
+              :class="
+                row.s.id === state.sessionId && !state.page
+                  ? 'border-line bg-surface-2 font-bold text-ink shadow-soft'
+                  : 'border-transparent text-ink-2 hover:bg-surface-2/60 hover:text-ink'
+              "
+              @dragstart="startDrag($event, row.s)"
+              @dragend="endDrag"
             >
-              <span class="flex w-full min-w-0 items-center gap-2">
-                <!-- the dot's column, under the group's chevron: titles line up
+              <span v-if="renaming?.id === row.s.id" class="flex min-w-0 flex-1 py-1 pr-2.5 pl-4">
+                <input
+                  v-model="renameText"
+                  v-select
+                  type="text"
+                  class="w-full min-w-0 px-1.5 py-0.5 font-sans text-secondary font-normal"
+                  :aria-label="t('chat.sidebar.rename')"
+                  autocomplete="off"
+                  spellcheck="false"
+                  @keydown="onRenameKey"
+                  @blur="endRename(true)"
+                />
+              </span>
+              <button
+                v-else
+                class="flex min-w-0 flex-1 flex-col py-2 pr-2.5 pl-2 text-left outline-none pointer-coarse:pr-10"
+                :aria-current="row.s.id === state.sessionId && !state.page ? 'page' : undefined"
+                @click="pickSession(row.s.id)"
+              >
+                <span class="flex w-full min-w-0 items-center gap-2">
+                  <!-- the dot's column, under the group's chevron: titles line up
                      whether a row has one or not -->
-                <span class="-mr-0.5 flex size-2 flex-none items-center justify-center">
-                  <SessionDot :session="row.s" />
-                </span>
-                <span class="min-w-0 flex-1 truncate">{{ row.s.title || t('common.untitled') }}</span>
-                <!-- the menu takes this place on hover -->
-                <span
-                  class="flex-none text-micro font-normal text-ink-3 tabular-nums transition-opacity duration-150 pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[:focus-visible]:opacity-0 pointer-fine:group-has-[[aria-expanded=true]]:opacity-0"
-                  >{{ row.ago }}</span
-                >
-              </span>
-              <!-- away from its group, a row's second line names its machine
-                   (when there are several) and its project -->
-              <span
-                v-if="chipped(group, row.s)"
-                class="mt-1 flex min-w-0 items-center gap-1.5 pl-3.5 text-micro font-normal text-ink-3"
-              >
-                <span v-if="multiMachine" :class="ROW_CHIP">
-                  <Icon name="machine" :size="11" class="flex-none" />
-                  <span class="truncate">{{ machineLabel(row.s.machine) }}</span>
-                </span>
-                <span v-if="row.s.project" :class="ROW_CHIP">
-                  <ProjectSeal v-if="projectOf(row.s)" :project="projectOf(row.s)!" :size="12" />
-                  <Icon v-else name="mount" :size="11" class="flex-none text-tool" />
-                  <span class="truncate">{{ projectOf(row.s)?.name ?? row.s.project!.slice(0, 8) }}</span>
-                </span>
-              </span>
-            </button>
-            <span
-              v-if="here(row.s)"
-              class="absolute right-1.5 flex items-center"
-              :class="chipped(group, row.s) ? 'top-2' : 'inset-y-0'"
-            >
-              <Popover
-                :label="pendingDelete === row.s.id ? t('chat.sidebar.delete') : t('chat.sidebar.actions')"
-                placement="bottom-end"
-                menu
-                :role="pendingDelete === row.s.id ? 'dialog' : 'menu'"
-              >
-                <template #trigger="{ open, toggle }">
-                  <button
-                    class="icon-btn relative size-6 flex-none transition-opacity duration-150 before:absolute before:-inset-1.5 hover:bg-line-soft/70 hover:text-ink pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-has-[:focus-visible]:opacity-100 pointer-fine:aria-expanded:opacity-100"
-                    :aria-label="t('chat.sidebar.actions')"
-                    :title="t('chat.sidebar.actions')"
-                    aria-haspopup="menu"
-                    :aria-expanded="open"
-                    @click.stop="toggleMenu(toggle)"
+                  <span class="-mr-0.5 flex size-2 flex-none items-center justify-center">
+                    <SessionDot :session="row.s" />
+                  </span>
+                  <span class="min-w-0 flex-1 truncate">{{ row.s.title || t('common.untitled') }}</span>
+                  <!-- the menu takes this place on hover -->
+                  <span
+                    class="flex-none text-micro font-normal text-ink-3 tabular-nums transition-opacity duration-150 pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[:focus-visible]:opacity-0 pointer-fine:group-has-[[aria-expanded=true]]:opacity-0"
+                    >{{ row.ago }}</span
                   >
-                    <Icon name="more" :size="14" />
-                  </button>
-                </template>
-                <template #default="{ close }">
-                  <!-- stage one: last activity + the action list -->
-                  <template v-if="pendingDelete !== row.s.id">
-                    <p class="px-2.5 pt-1.5 pb-1 text-micro text-ink-3">
-                      {{ t('chat.sidebar.lastActive', { at: row.last }) }}
-                    </p>
-                    <div class="mx-1 mb-1 h-px bg-line-soft/70" />
+                </span>
+                <!-- away from its group, a row's second line names its machine
+                   (when there are several) and its project -->
+                <span
+                  v-if="chipped(group, row.s)"
+                  class="mt-1 flex min-w-0 items-center gap-1.5 pl-3.5 text-micro font-normal text-ink-3"
+                >
+                  <span v-if="multiMachine" :class="ROW_CHIP">
+                    <Icon name="machine" :size="11" class="flex-none" />
+                    <span class="truncate">{{ machineLabel(row.s.machine) }}</span>
+                  </span>
+                  <span v-if="row.s.project" :class="ROW_CHIP">
+                    <ProjectSeal v-if="projectOf(row.s)" :project="projectOf(row.s)!" :size="12" />
+                    <Icon v-else name="mount" :size="11" class="flex-none text-tool" />
+                    <span class="truncate">{{ projectOf(row.s)?.name ?? row.s.project!.slice(0, 8) }}</span>
+                  </span>
+                </span>
+              </button>
+              <span
+                v-if="here(row.s)"
+                class="absolute right-1.5 flex items-center"
+                :class="chipped(group, row.s) ? 'top-2' : 'inset-y-0'"
+              >
+                <Popover
+                  :label="pendingDelete === row.s.id ? t('chat.sidebar.delete') : t('chat.sidebar.actions')"
+                  placement="bottom-end"
+                  menu
+                  :role="pendingDelete === row.s.id ? 'dialog' : 'menu'"
+                >
+                  <template #trigger="{ open, toggle }">
                     <button
-                      type="button"
-                      role="menuitem"
-                      class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
-                      @click="(close(), beginRename(row.s))"
+                      class="icon-btn relative size-6 flex-none transition-opacity duration-150 before:absolute before:-inset-1.5 hover:bg-line-soft/70 hover:text-ink pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-has-[:focus-visible]:opacity-100 pointer-fine:aria-expanded:opacity-100"
+                      :aria-label="t('chat.sidebar.actions')"
+                      :title="t('chat.sidebar.actions')"
+                      aria-haspopup="menu"
+                      :aria-expanded="open"
+                      @click.stop="toggleMenu(toggle)"
                     >
-                      <Icon name="edit" :size="14" />
-                      {{ t('chat.sidebar.rename') }}
-                    </button>
-                    <button
-                      v-if="titledByModel"
-                      type="button"
-                      role="menuitem"
-                      class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
-                      @click="(close(), retitleSession(row.s.id))"
-                    >
-                      <Icon name="regenerate" :size="14" />
-                      {{ t('chat.sidebar.retitle') }}
-                    </button>
-                    <button
-                      v-if="!isUnseen(row.s)"
-                      type="button"
-                      role="menuitem"
-                      class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
-                      @click="(close(), markUnread(row.s.id))"
-                    >
-                      <Icon name="unread" :size="14" />
-                      {{ t('chat.tabs.markUnread') }}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
-                      @click="(close(), copyAddress(sessionAddress(row.s.id)))"
-                    >
-                      <Icon name="link" :size="14" />
-                      {{ t('chat.sidebar.copyAddress') }}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-danger-soft hover:text-danger focus-visible:bg-danger-soft focus-visible:text-danger"
-                      @click="askDelete(row.s.id)"
-                    >
-                      <Icon name="trash" :size="14" />
-                      {{ t('chat.sidebar.delete') }}
+                      <Icon name="more" :size="14" />
                     </button>
                   </template>
-                  <!-- stage two: confirmation, in place -->
-                  <ConfirmPrompt
-                    v-else
-                    :prompt="t('chat.sidebar.deletePrompt')"
-                    :warning="t('chat.sidebar.deleteWarning')"
-                    :confirm="t('chat.sidebar.deleteConfirm')"
-                    @cancel="cancelDelete"
-                    @confirm="confirmRemove(row.s.id, close)"
-                  />
-                </template>
-              </Popover>
-            </span>
-          </div>
-        </TransitionGroup>
-        <p
-          v-if="group.kind === 'attention' && !group.sessions.length"
-          class="py-8 text-center text-meta text-ink-3"
-        >
-          {{ t('chat.sidebar.attentionEmpty') }}
-        </p>
-        <button
-          v-if="!collapsed(group) && group.sessions.length > group.peek"
-          type="button"
-          class="-mt-1 mb-1 self-start rounded-control py-1 pl-3 pr-2 text-micro text-ink-3 transition-colors duration-150 hover:text-ink-2"
-          @click="toggleMore(group)"
-        >
-          {{
-            unfolded.has(group.key)
-              ? t('chat.sidebar.showLess')
-              : t('chat.sidebar.showMore', { n: group.sessions.length - shown(group).length })
-          }}
-        </button>
-      </section>
-    </TransitionGroup>
+                  <template #default="{ close }">
+                    <!-- stage one: last activity + the action list -->
+                    <template v-if="pendingDelete !== row.s.id">
+                      <p class="px-2.5 pt-1.5 pb-1 text-micro text-ink-3">
+                        {{ t('chat.sidebar.lastActive', { at: row.last }) }}
+                      </p>
+                      <div class="mx-1 mb-1 h-px bg-line-soft/70" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        @click="(close(), beginRename(row.s))"
+                      >
+                        <Icon name="edit" :size="14" />
+                        {{ t('chat.sidebar.rename') }}
+                      </button>
+                      <button
+                        v-if="titledByModel"
+                        type="button"
+                        role="menuitem"
+                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        @click="(close(), retitleSession(row.s.id))"
+                      >
+                        <Icon name="regenerate" :size="14" />
+                        {{ t('chat.sidebar.retitle') }}
+                      </button>
+                      <button
+                        v-if="!isUnseen(row.s)"
+                        type="button"
+                        role="menuitem"
+                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        @click="(close(), markUnread(row.s.id))"
+                      >
+                        <Icon name="unread" :size="14" />
+                        {{ t('chat.tabs.markUnread') }}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        @click="(close(), copyAddress(sessionAddress(row.s.id)))"
+                      >
+                        <Icon name="link" :size="14" />
+                        {{ t('chat.sidebar.copyAddress') }}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-danger-soft hover:text-danger focus-visible:bg-danger-soft focus-visible:text-danger"
+                        @click="askDelete(row.s.id)"
+                      >
+                        <Icon name="trash" :size="14" />
+                        {{ t('chat.sidebar.delete') }}
+                      </button>
+                    </template>
+                    <!-- stage two: confirmation, in place -->
+                    <ConfirmPrompt
+                      v-else
+                      :prompt="t('chat.sidebar.deletePrompt')"
+                      :warning="t('chat.sidebar.deleteWarning')"
+                      :confirm="t('chat.sidebar.deleteConfirm')"
+                      @cancel="cancelDelete"
+                      @confirm="confirmRemove(row.s.id, close)"
+                    />
+                  </template>
+                </Popover>
+              </span>
+            </div>
+          </TransitionGroup>
+          <p
+            v-if="group.kind === 'attention' && !group.sessions.length"
+            class="py-8 text-center text-meta text-ink-3"
+          >
+            {{ t('chat.sidebar.attentionEmpty') }}
+          </p>
+          <button
+            v-if="!collapsed(group) && group.sessions.length > group.peek"
+            type="button"
+            class="-mt-1 mb-1 self-start rounded-control py-1 pl-3 pr-2 text-micro text-ink-3 transition-colors duration-150 hover:text-ink-2"
+            @click="toggleMore(group)"
+          >
+            {{
+              unfolded.has(group.key)
+                ? t('chat.sidebar.showLess')
+                : t('chat.sidebar.showMore', { n: group.sessions.length - shown(group).length })
+            }}
+          </button>
+        </section>
+      </TransitionGroup>
+    </div>
 
     <!-- the connection, at the foot; with other machines, which one the
          page shows, and the menu to show another -->
