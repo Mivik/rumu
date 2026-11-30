@@ -2,7 +2,9 @@
 // The open sessions as tabs along the top edge of the chat's sheet, wide
 // screens only (below lg the header keeps the title and the sidebar is a
 // drawer). Each tab carries its session's dot and title; the one in view is
-// tinted. A middle click or × closes a tab, a right click opens its menu,
+// a raised block, like the sidebar's current row, inside a strip with a
+// gutter: flush tabs read the tinted one as the sheet's own colour. A middle
+// click or × closes a tab, a right click opens its menu,
 // and + starts a new session. Alt+1…9 picks a tab, Alt+W closes the one in
 // view.
 import { computed, onBeforeUnmount, onMounted } from 'vue'
@@ -60,20 +62,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 <template>
   <nav
     v-if="open.length"
-    class="flex h-10 flex-none items-stretch overflow-x-auto border-b border-line-soft [scrollbar-width:none]"
+    class="flex flex-none items-center gap-0.5 overflow-x-auto border-b border-line-soft px-3 py-1.5 [scrollbar-width:none]"
     :aria-label="t('chat.tabs.label')"
   >
-    <div v-for="(s, i) in open" :key="s.id" class="flex min-w-24 flex-[0_1_13rem] border-r border-line-soft">
+    <div v-for="s in open" :key="s.id" class="flex min-w-24 flex-[0_1_13rem]">
       <Popover :label="t('chat.tabs.menu')" placement="bottom-start" menu role="menu" block>
         <template #trigger="{ toggle }">
           <div
-            class="group flex w-full min-w-0 cursor-pointer items-center gap-2 pr-1.5 text-meta transition-colors duration-150 select-none"
-            :class="[
-              i === 0 ? 'pl-6' : 'pl-4',
+            class="group flex h-7.5 w-full min-w-0 cursor-pointer items-center gap-2 rounded-control border pr-1 pl-2.5 text-meta transition-colors duration-150 select-none"
+            :class="
               s.id === current
-                ? 'bg-surface-2 font-semibold text-ink'
-                : 'text-ink-2 hover:bg-surface-2/60 hover:text-ink',
-            ]"
+                ? 'border-line bg-surface-2 font-semibold text-ink shadow-soft'
+                : 'border-transparent text-ink-2 hover:bg-surface-2/60 hover:text-ink'
+            "
             :title="s.title || t('common.untitled')"
             :aria-current="s.id === current ? 'page' : undefined"
             @click="s.id !== current && openSession(s.id)"
@@ -126,7 +127,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     </div>
     <button
       type="button"
-      class="icon-btn mx-1.5 size-7 flex-none self-center"
+      class="icon-btn ml-0.5 size-7 flex-none"
       :title="t('chat.sidebar.newSession')"
       :aria-label="t('chat.sidebar.newSession')"
       @click="goHome"
