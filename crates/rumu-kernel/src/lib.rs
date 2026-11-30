@@ -524,13 +524,40 @@ impl Kernel {
             .store
             .get_session(session)?
             .ok_or_else(|| Error::SessionNotFound(session.clone()))?;
-        self.store.mark_seen(session, now().max(info.updated_at))?;
+        self.set_seen(session, now().max(info.updated_at))
+    }
+
+    /// The user wants `session` back among the unread: seen up to just
+    /// before its last update.
+    pub fn mark_unseen(&self, session: &SessionId) -> Result<SessionInfo> {
+        let info = self
+            .store
+            .get_session(session)?
+            .ok_or_else(|| Error::SessionNotFound(session.clone()))?;
+        self.set_seen(session, info.updated_at.saturating_sub(1))
+    }
+
+    fn set_seen(&self, session: &SessionId, at: rumu_core::Timestamp) -> Result<SessionInfo> {
+        self.store.mark_seen(session, at)?;
         let info = self
             .store
             .get_session(session)?
             .ok_or_else(|| Error::SessionNotFound(session.clone()))?;
         self.push_session(info.clone());
         Ok(info)
+    }
+
+    /// Full-text search over every session's nodes: the best `limit` hits,
+    /// best first (the user's own search; the model's goes through
+    /// `History::search` with the sessions it may see).
+    pub fn search_history(&self, query: &str, limit: usize) -> Result<rumu_core::HistoryHits> {
+        let ids: Vec<SessionId> = self
+            .store
+            .list_sessions()?
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        Ok(self.store.search(query, &ids, limit)?)
     }
 
     /// Does a loop run on `branch`?

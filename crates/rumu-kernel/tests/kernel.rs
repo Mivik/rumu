@@ -6220,6 +6220,10 @@ async fn live_turns_snapshot_the_stream_in_flight() {
 
     let info = kernel.mark_seen(&session.id).unwrap();
     assert!(info.seen_at >= Some(info.updated_at));
+
+    // Marked unread, it is back behind its last update.
+    let info = kernel.mark_unseen(&session.id).unwrap();
+    assert!(info.seen_at < Some(info.updated_at));
 }
 
 #[tokio::test]
