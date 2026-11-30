@@ -62,7 +62,10 @@ impl McpServer {
 
     pub async fn handle_message(&mut self, req: &Value) -> Option<Value> {
         let id = req.get("id").cloned()?;
-        let method = req.get("method").and_then(Value::as_str).unwrap_or_default();
+        let method = req
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
 
         let resp = match method {
@@ -215,10 +218,7 @@ async fn tool_list_decks(client: &mut RumuClient) -> std::result::Result<String,
     let decks = client.decks().await?;
     let projects = client.projects().await.unwrap_or_default();
     let workspaces = client.workspaces().await.unwrap_or_default();
-    let ws_by_name: BTreeMap<&str, _> = workspaces
-        .iter()
-        .map(|w| (w.name.as_str(), w))
-        .collect();
+    let ws_by_name: BTreeMap<&str, _> = workspaces.iter().map(|w| (w.name.as_str(), w)).collect();
 
     let mut out = String::new();
     out.push_str(&format!("Decks ({}):\n", decks.len()));
@@ -233,7 +233,12 @@ async fn tool_list_decks(client: &mut RumuClient) -> std::result::Result<String,
                 d.kind(),
                 d.cards
             ));
-            if let Some(desc) = d.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(desc) = d
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 out.push_str(&format!(" — {desc}"));
             }
             out.push('\n');
@@ -245,7 +250,12 @@ async fn tool_list_decks(client: &mut RumuClient) -> std::result::Result<String,
         for p in &projects {
             let privacy = if p.private { ", private" } else { "" };
             out.push_str(&format!("- `{}` (id: `{}`{privacy})", p.name, p.id));
-            if let Some(desc) = p.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(desc) = p
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 out.push_str(&format!(" — {desc}"));
             }
             out.push('\n');
@@ -330,7 +340,12 @@ async fn tool_list_cards(
             format!(" [{}]", flags.join(", "))
         };
         out.push_str(&format!("- `{}`{flag_str}", c.path));
-        if let Some(desc) = c.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(desc) = c
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!(" — {desc}"));
         }
         if !c.keywords.is_empty() {
@@ -435,11 +450,21 @@ async fn tool_search_cards(
         let dname = deck_names.get(c.deck.as_str()).copied().unwrap_or(&c.deck);
         let pinned = if c.pinned { " [pinned]" } else { "" };
         out.push_str(&format!("{}. `{dname}/{}`{pinned}", i + 1, c.path));
-        if let Some(desc) = c.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(desc) = c
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!(" — {desc}"));
         }
         out.push('\n');
-        if let Some(snippet) = c.snippet.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(snippet) = c
+            .snippet
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!("   snippet: {snippet}\n"));
         }
     }
@@ -458,7 +483,10 @@ async fn tool_card_history(
     let commits = client.history(&deck.id, path).await?;
 
     if commits.is_empty() {
-        return Ok(format!("No commit history found for `{}/{path}`.", deck.name));
+        return Ok(format!(
+            "No commit history found for `{}/{path}`.",
+            deck.name
+        ));
     }
 
     let mut out = format!(

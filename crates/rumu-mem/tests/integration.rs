@@ -307,28 +307,30 @@ async fn start_mock_server(state: Arc<Mutex<MockState>>) -> (String, tokio::task
             let state = Arc::clone(&state);
             tokio::spawn(async move {
                 let auth_state = Arc::clone(&state);
-                let callback = move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-                    if req.headers().contains_key("origin") {
-                        return Err(http::Response::builder()
-                            .status(403)
-                            .body(Some("origin forbidden".into()))
-                            .unwrap());
-                    }
-                    let expected = format!("Bearer {TEST_TOKEN}");
-                    let ok = req
-                        .headers()
-                        .get("authorization")
-                        .and_then(|v| v.to_str().ok())
-                        == Some(expected.as_str());
-                    if !ok {
-                        return Err(http::Response::builder()
-                            .status(401)
-                            .body(Some("unauthorized".into()))
-                            .unwrap());
-                    }
-                    auth_state.lock().unwrap().auth_checks += 1;
-                    Ok(resp)
-                };
+                #[allow(clippy::result_large_err)]
+                let callback =
+                    move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+                        if req.headers().contains_key("origin") {
+                            return Err(http::Response::builder()
+                                .status(403)
+                                .body(Some("origin forbidden".into()))
+                                .unwrap());
+                        }
+                        let expected = format!("Bearer {TEST_TOKEN}");
+                        let ok = req
+                            .headers()
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            == Some(expected.as_str());
+                        if !ok {
+                            return Err(http::Response::builder()
+                                .status(401)
+                                .body(Some("unauthorized".into()))
+                                .unwrap());
+                        }
+                        auth_state.lock().unwrap().auth_checks += 1;
+                        Ok(resp)
+                    };
 
                 let Ok(mut ws) = accept_hdr_async(stream, callback).await else {
                     return;
@@ -448,7 +450,12 @@ fn dispatch_mock(state: &MockState, method: &str, p: &Value) -> Result<Value, (i
                 .get(&(deck.to_owned(), path.to_owned(), commit.to_owned()))
                 .cloned()
                 .map(|v| json!(v))
-                .ok_or_else(|| (-32000, format!("commit `{commit}` does not change `{path}`")))
+                .ok_or_else(|| {
+                    (
+                        -32000,
+                        format!("commit `{commit}` does not change `{path}`"),
+                    )
+                })
         }
         other => Err((-32601, format!("unknown method `{other}`"))),
     }
@@ -498,17 +505,30 @@ async fn cli_read_only_commands_and_batch_read_and_recall() {
     let decks_out = execute(&parse_args(["--json", "decks"]).unwrap(), &cfg)
         .await
         .unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&decks_out).unwrap().as_array().unwrap().len(), 3);
+    assert_eq!(
+        serde_json::from_str::<Value>(&decks_out)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
 
     let proj_out = execute(&parse_args(["--json", "projects"]).unwrap(), &cfg)
         .await
         .unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&proj_out).unwrap()[0]["name"], "my-app");
+    assert_eq!(
+        serde_json::from_str::<Value>(&proj_out).unwrap()[0]["name"],
+        "my-app"
+    );
 
     let ws_out = execute(&parse_args(["--json", "workspaces"]).unwrap(), &cfg)
         .await
         .unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&ws_out).unwrap()[0]["root"], "/work/app");
+    assert_eq!(
+        serde_json::from_str::<Value>(&ws_out).unwrap()[0]["root"],
+        "/work/app"
+    );
 
     // cards with --deck + --pinned and --prefix
     let pinned_out = execute(
@@ -532,9 +552,12 @@ async fn cli_read_only_commands_and_batch_read_and_recall() {
     assert_eq!(pref[0]["path"], "ops/deploy");
 
     // single read
-    let read_out = execute(&parse_args(["--json", "read", "user", "ops/deploy"]).unwrap(), &cfg)
-        .await
-        .unwrap();
+    let read_out = execute(
+        &parse_args(["--json", "read", "user", "ops/deploy"]).unwrap(),
+        &cfg,
+    )
+    .await
+    .unwrap();
     let card: Value = serde_json::from_str(&read_out).unwrap();
     assert_eq!(card["deck_name"], "user");
     assert_eq!(card["effective_rev"], "rev-u2");
@@ -561,18 +584,29 @@ async fn cli_read_only_commands_and_batch_read_and_recall() {
     assert_eq!(arr[1]["ok"], false);
     assert_eq!(arr[1]["not_found"], true);
     assert_eq!(arr[2]["ok"], true);
-    assert!(arr[2]["card"]["effective_rev"].as_str().unwrap().starts_with("rev-p1->"));
+    assert!(
+        arr[2]["card"]["effective_rev"]
+            .as_str()
+            .unwrap()
+            .starts_with("rev-p1->")
+    );
 
     // search
-    let search_out = execute(&parse_args(["--json", "search", "deploy", "--deck", "user"]).unwrap(), &cfg)
-        .await
-        .unwrap();
+    let search_out = execute(
+        &parse_args(["--json", "search", "deploy", "--deck", "user"]).unwrap(),
+        &cfg,
+    )
+    .await
+    .unwrap();
     let search: Value = serde_json::from_str(&search_out).unwrap();
     assert_eq!(search.as_array().unwrap().len(), 1);
 
     // recall scoped strictly to user + world (must NOT leak private deck `my-app`!)
     let recall_out = execute(
-        &parse_args(["--json", "recall", "deploy", "--deck", "user", "--deck", "world"]).unwrap(),
+        &parse_args([
+            "--json", "recall", "deploy", "--deck", "user", "--deck", "world",
+        ])
+        .unwrap(),
         &cfg,
     )
     .await
@@ -590,7 +624,10 @@ async fn cli_read_only_commands_and_batch_read_and_recall() {
     )
     .await
     .unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&hist_out).unwrap()[0]["short"], "aaaaaaa");
+    assert_eq!(
+        serde_json::from_str::<Value>(&hist_out).unwrap()[0]["short"],
+        "aaaaaaa"
+    );
 
     let ver_out = execute(
         &parse_args([
@@ -605,7 +642,13 @@ async fn cli_read_only_commands_and_batch_read_and_recall() {
     )
     .await
     .unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&ver_out).unwrap()["hunks"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&ver_out).unwrap()["hunks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     server.abort();
 }
@@ -621,7 +664,9 @@ async fn mcp_server_all_read_only_tools() {
 
     let mut mcp = McpServer::new(cfg);
     let mcp_task = tokio::spawn(async move {
-        mcp.run(BufReader::new(server_in), server_out).await.unwrap();
+        mcp.run(BufReader::new(server_in), server_out)
+            .await
+            .unwrap();
     });
 
     let mut writer = client_in;

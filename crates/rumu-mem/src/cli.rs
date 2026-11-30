@@ -11,7 +11,9 @@ use serde_json::json;
 use crate::client::{RumuClient, resolve_deck};
 use crate::conn::{ConnectionConfig, ConnectionOverrides};
 use crate::mcp::McpServer;
-use crate::protocol::{LibraryCard, LibraryCardDetail, LibraryDeck, format_hunks, normalize_card_path};
+use crate::protocol::{
+    LibraryCard, LibraryCardDetail, LibraryDeck, format_hunks, normalize_card_path,
+};
 use crate::recall::{RecallDoc, rank_candidates, recall_query_terms};
 
 const MAX_RECALL_CANDIDATES: usize = 25;
@@ -39,7 +41,12 @@ pub struct Cli {
     pub token: Option<String>,
 
     /// Connect/request timeout in milliseconds (default: 2500)
-    #[arg(long = "timeout-ms", global = true, env = "RUMU_MEM_TIMEOUT_MS", value_name = "MS")]
+    #[arg(
+        long = "timeout-ms",
+        global = true,
+        env = "RUMU_MEM_TIMEOUT_MS",
+        value_name = "MS"
+    )]
     pub timeout_ms: Option<u64>,
 
     /// Emit machine-readable JSON output
@@ -450,7 +457,12 @@ async fn run_decks(config: &ConnectionConfig, as_json: bool) -> Result<String> {
             d.cards,
             d.id
         ));
-        if let Some(desc) = d.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(desc) = d
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!("\t— {desc}"));
         }
         out.push('\n');
@@ -511,15 +523,18 @@ async fn run_cards(
 
     let deck_id = match deck_sel {
         Some(sel) => {
-            let d = resolve_deck(&decks, sel)
-                .ok_or_else(|| anyhow::anyhow!("unknown deck `{sel}`"))?;
+            let d =
+                resolve_deck(&decks, sel).ok_or_else(|| anyhow::anyhow!("unknown deck `{sel}`"))?;
             Some(d.id.as_str())
         }
         None => None,
     };
 
     let mut cards = client.cards(deck_id).await?;
-    if let Some(pref) = prefix.map(|p| p.trim().trim_matches('/')).filter(|p| !p.is_empty()) {
+    if let Some(pref) = prefix
+        .map(|p| p.trim().trim_matches('/'))
+        .filter(|p| !p.is_empty())
+    {
         let dir_prefix = format!("{pref}/");
         cards.retain(|c| c.path == pref || c.path.starts_with(&dir_prefix));
     }
@@ -536,7 +551,12 @@ async fn run_cards(
         let dname = deck_names.get(c.deck.as_str()).copied().unwrap_or(&c.deck);
         let pin = if c.pinned { " [pinned]" } else { "" };
         out.push_str(&format!("{dname}/{}{pin}", c.path));
-        if let Some(desc) = c.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(desc) = c
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!(" — {desc}"));
         }
         out.push('\n');
@@ -673,8 +693,8 @@ async fn run_search(
 
     let deck_id = match deck_sel {
         Some(sel) => {
-            let d = resolve_deck(&decks, sel)
-                .ok_or_else(|| anyhow::anyhow!("unknown deck `{sel}`"))?;
+            let d =
+                resolve_deck(&decks, sel).ok_or_else(|| anyhow::anyhow!("unknown deck `{sel}`"))?;
             Some(d.id.as_str())
         }
         None => None,
@@ -691,11 +711,21 @@ async fn run_search(
     for c in &hits {
         let dname = deck_names.get(c.deck.as_str()).copied().unwrap_or(&c.deck);
         out.push_str(&format!("{dname}/{}", c.path));
-        if let Some(desc) = c.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(desc) = c
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!(" — {desc}"));
         }
         out.push('\n');
-        if let Some(snip) = c.snippet.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(snip) = c
+            .snippet
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!("  {snip}\n"));
         }
     }
@@ -711,7 +741,11 @@ async fn run_recall(
     as_json: bool,
 ) -> Result<String> {
     if recall_query_terms(query).is_empty() {
-        return Ok(if as_json { "[]\n".to_owned() } else { String::new() });
+        return Ok(if as_json {
+            "[]\n".to_owned()
+        } else {
+            String::new()
+        });
     }
 
     let mut client = connect(config).await?;
@@ -728,8 +762,8 @@ async fn run_recall(
         }
     } else {
         for sel in deck_selectors {
-            let d = resolve_deck(&all, sel)
-                .ok_or_else(|| anyhow::anyhow!("unknown deck `{sel}`"))?;
+            let d =
+                resolve_deck(&all, sel).ok_or_else(|| anyhow::anyhow!("unknown deck `{sel}`"))?;
             scoped_ids.insert(d.id.clone());
         }
     }
@@ -807,8 +841,16 @@ async fn run_recall(
 
     let mut out = String::new();
     for m in &matches {
-        out.push_str(&format!("{}/{} (score={:.2})", m.deck_name, m.path, m.score));
-        if let Some(desc) = m.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(&format!(
+            "{}/{} (score={:.2})",
+            m.deck_name, m.path, m.score
+        ));
+        if let Some(desc) = m
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             out.push_str(&format!(" — {desc}"));
         }
         out.push('\n');
@@ -865,7 +907,10 @@ async fn run_history(
     }
     let mut out = String::new();
     for c in &commits {
-        out.push_str(&format!("{} {} {} {}\n", c.short, c.at, c.author, c.subject));
+        out.push_str(&format!(
+            "{} {} {} {}\n",
+            c.short, c.at, c.author, c.subject
+        ));
     }
     Ok(out)
 }

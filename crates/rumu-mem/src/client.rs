@@ -173,11 +173,7 @@ impl RumuClient {
             .await
     }
 
-    pub async fn search(
-        &mut self,
-        query: &str,
-        deck_id: Option<&str>,
-    ) -> Result<Vec<LibraryCard>> {
+    pub async fn search(&mut self, query: &str, deck_id: Option<&str>) -> Result<Vec<LibraryCard>> {
         let params = match deck_id {
             Some(id) => json!({ "query": query, "deck": id }),
             None => json!({ "query": query }),

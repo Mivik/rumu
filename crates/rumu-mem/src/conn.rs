@@ -46,8 +46,7 @@ impl ConnectionConfig {
     ) -> Self {
         let ws_url = resolve_ws_url(env, overrides.ws.as_deref());
         let rumu_home = resolve_rumu_home(env, overrides.home.as_deref(), home_dir);
-        let (token, token_source) =
-            resolve_token(env, overrides.token.as_deref(), &rumu_home);
+        let (token, token_source) = resolve_token(env, overrides.token.as_deref(), &rumu_home);
         let timeout_ms = overrides
             .timeout_ms
             .or_else(|| {
