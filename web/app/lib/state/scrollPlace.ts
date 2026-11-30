@@ -1,9 +1,11 @@
-// Where you left a session's main line, so a reload opens there instead of
-// at the end. Kept per tab (sessionStorage): a reload restores it, a new tab
-// opens at the end. A view at the end keeps no place.
+// Where you left a session's main line, so a reload, or going back to its
+// tab, opens there instead of at the end. Kept per browser tab
+// (sessionStorage): a reload restores it, a new browser tab opens at the end.
+// A view at the end keeps no place.
 
 import { shallowRef } from 'vue'
 import type { NodeId, SessionId } from '../types'
+import { tabs } from './tabs'
 
 /** An entry (by its data-node-id) and how far its top sat below the
  *  scroller's top, px. */
@@ -43,12 +45,21 @@ export const pendingPlace = shallowRef<(ScrollPlace & { session: SessionId }) | 
 
 let loaded = false
 
-/** The first open after the page loads: `session`'s remembered place, which
- *  its view then opens at (`pendingPlace`). Later opens land at the end. */
+/** The first open after the page loads, or of a session with its tab open:
+ *  `session`'s remembered place, which its view then opens at
+ *  (`pendingPlace`). Other opens land at the end. */
 export function takePlace(session: SessionId): ScrollPlace | null {
-  if (loaded) return null
+  if (loaded && !tabs.ids.includes(session)) return null
   loaded = true
   const place = places()[session] ?? null
   pendingPlace.value = place ? { ...place, session } : null
   return place
+}
+
+/** Back at an open session's conversation from another of its views: open
+ *  at its tab's place (when the entry is still loaded; else at the end). */
+export function resumePlace(session: SessionId): void {
+  if (pendingPlace.value || !tabs.ids.includes(session)) return
+  const place = places()[session]
+  if (place) pendingPlace.value = { ...place, session }
 }

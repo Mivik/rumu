@@ -5,7 +5,25 @@
 // at stays at hand.
 
 import { reactive, watch } from 'vue'
-import type { SessionId, SessionInfo } from '../types'
+import type { SessionView, StatsRange } from '../router'
+import type { Artifact, BranchId, NodeId, SessionId, SessionInfo, TaskId } from '../types'
+import { rememberPlace } from './scrollPlace'
+
+/** What a tab shows when it is left, so going back shows it again: the view
+ *  and the panel beside the chat. (Where its conversation was read is the
+ *  scroll place, kept per session.) */
+export interface TabState {
+  view: SessionView
+  statsRange: StatsRange | null
+  viewAgent: BranchId | null
+  artifact: NodeId | Artifact | null
+  agentView: BranchId | null
+  taskDetail: TaskId | null
+  panelBack: BranchId | null
+}
+
+/** The open tabs' states, for this page's life. */
+export const tabStates: Record<SessionId, TabState> = {}
 
 const KEY = 'rumu.tabs'
 const RECENT_KEY = 'rumu.recent'
@@ -53,6 +71,8 @@ export function dropTab(id: SessionId): SessionId | null {
   const at = tabs.ids.indexOf(id)
   if (at < 0) return null
   tabs.ids.splice(at, 1)
+  delete tabStates[id]
+  rememberPlace(id, null)
   return tabs.ids[at] ?? tabs.ids[at - 1] ?? null
 }
 

@@ -30,13 +30,13 @@ import { locate, machines, multiMachine, switchMachine } from '../machines'
 import { typedText } from '../attachments'
 import { currentPick, models } from './models'
 import { isUnseen, sessionStatus } from './derived'
-import { addTab, dropTab, pruneTabs, tabs } from './tabs'
+import { addTab, dropTab, pruneTabs, tabStates, tabs } from './tabs'
 import { state } from './state'
 import { fetchTree, findAgentChild, goToEnd, loadPath, moveHead, replaceTree } from './tree'
 import { takePlace } from './scrollPlace'
 import { forgetFold, noteOpened } from './fold'
 import { openAgentView } from './branchView'
-import { requestComposerFocus, toast, withStop } from './ui'
+import { focusTarget, requestComposerFocus, toast, withStop } from './ui'
 import {
   chooseLandingAssistant,
   chooseLandingProject,
@@ -175,11 +175,9 @@ export async function openSession(id: SessionId, opts: { history?: OpenHistory }
     const tree = await fetchTree(id, takePlace(id)?.node)
     if (seq !== openSeq) return false
     if (state.sessionId !== tree.session.id) {
-      // Panels beside the chat belong to the session that opened them.
-      state.artifact = null
-      state.agentView = null
-      state.taskDetail = null
-      state.panelBack = null
+      if (state.sessionId) leaveTab(state.sessionId)
+      // An address being followed names the view itself.
+      enterTab(tree.session.id, opts.history === 'none')
     }
     addTab(tree.session.id, state.sessionId)
     keptUnread = null
@@ -204,6 +202,29 @@ export async function openSession(id: SessionId, opts: { history?: OpenHistory }
     toast('error', t('errors.loadingSession'), (err as Error).message)
     return false
   }
+}
+
+/** Keep what the open session's tab shows, for going back to it. */
+function leaveTab(id: SessionId): void {
+  if (!tabs.ids.includes(id)) return
+  const { view, statsRange, viewAgent, artifact, agentView, taskDetail, panelBack } = state
+  tabStates[id] = { view, statsRange, viewAgent, artifact, agentView, taskDetail, panelBack }
+}
+
+/** Show what `id`'s tab showed when it was left: the conversation and no
+ *  panel for one not open before (or one opened at a linked message). The
+ *  panels beside the chat belong to the session that opened them. */
+function enterTab(id: SessionId, keepView: boolean): void {
+  const kept = tabStates[id]
+  state.artifact = kept?.artifact ?? null
+  state.agentView = kept?.agentView ?? null
+  state.taskDetail = kept?.taskDetail ?? null
+  state.panelBack = kept?.panelBack ?? null
+  if (keepView) return
+  const linked = focusTarget.value && id.startsWith(focusTarget.value.session)
+  state.view = (!linked && kept?.view) || 'chat'
+  state.statsRange = linked ? null : (kept?.statsRange ?? null)
+  state.viewAgent = linked ? null : (kept?.viewAgent ?? null)
 }
 
 /** The open session the user marked unread: it stays so while it is open. */
@@ -293,6 +314,7 @@ export function showStats(range: StatsRange | null, agent: BranchId | null = nul
 
 /** Back to the landing page (browser back past the first session). */
 export function closeSession(): void {
+  if (state.sessionId) leaveTab(state.sessionId)
   openSeq++ // drop any in-flight open
   state.booting = false // and any boot into a session URL still pending
   state.view = 'chat'

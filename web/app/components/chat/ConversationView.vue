@@ -54,9 +54,10 @@ import { prefersReduced, timelineLive, vEnter } from '../../lib/motion'
 import { onReveal, useVirtualEntries } from '../../lib/virtualEntries'
 import { focusTarget } from '../../lib/state/ui'
 import { folded, unfold } from '../../lib/state/fold'
-import { pendingPlace, rememberPlace } from '../../lib/state/scrollPlace'
+import { pendingPlace, rememberPlace, resumePlace } from '../../lib/state/scrollPlace'
+import { tabs } from '../../lib/state/tabs'
 import type { TimelineEntry } from '../../lib/store'
-import type { Node } from '../../lib/types'
+import type { Node, SessionId } from '../../lib/types'
 import UserRow from './UserRow.vue'
 import AssistantGroup from './AssistantGroup.vue'
 import ContextPills from './ContextPills.vue'
@@ -258,13 +259,17 @@ onBeforeUnmount(() => clearTimeout(scrollTimer))
 const PLACE_DEBOUNCE = 300
 let placeTimer: ReturnType<typeof setTimeout> | undefined
 
-function savePlace(): void {
+/** The session the column shows: on a switch, the one it is leaving. */
+let shown: SessionId | null = null
+
+function savePlace(session = state.sessionId): void {
   clearTimeout(placeTimer)
   const sc = scrollEl.value
   const inner = innerEl.value
-  const session = state.sessionId
-  // a place still to land is not overwritten by the scrolls on the way
-  if (view.sub || !session || !sc || !inner || pendingPlace.value) return
+  // a place still to land is not overwritten by the scrolls on the way; a
+  // closed tab's session opens at its end next time
+  if (view.sub || !session || !sc || !inner || pendingPlace.value?.session === session) return
+  if (!tabs.ids.includes(session)) return
   if (nearBottom.value) return rememberPlace(session, null)
   // the first entry reaching below the view's top
   const top = sc.scrollTop - inner.offsetTop
@@ -283,10 +288,12 @@ function savePlace(): void {
   rememberPlace(session, { node, offset: inner.offsetTop + el.offsetTop - sc.scrollTop })
 }
 
-onMounted(() => window.addEventListener('pagehide', savePlace))
+const onPageHide = (): void => savePlace()
+onMounted(() => window.addEventListener('pagehide', onPageHide))
 onBeforeUnmount(() => {
-  window.removeEventListener('pagehide', savePlace)
-  clearTimeout(placeTimer)
+  window.removeEventListener('pagehide', onPageHide)
+  // left for another view or the landing page: kept for coming back
+  savePlace(shown)
 })
 
 /** This view opened at a remembered place: it fades in without rising. A
@@ -653,9 +660,15 @@ watch(
 /** A prompt jumped to sits this far below the view's top (scroll-mt-3). */
 const PROMPT_MARGIN = 12
 
+// mounted again (back from another view of the session): its tab's place
+if (!view.sub && state.sessionId) resumePlace(state.sessionId)
+
 watch(
   () => [state.sessionId, view.branch.value],
   () => {
+    // another session's tab: the one left keeps its place
+    if (shown && shown !== state.sessionId) savePlace(shown)
+    shown = state.sessionId
     clearTimeout(placeTimer)
     openedAtPlace.value = placeIndex() >= 0
     resetView()
