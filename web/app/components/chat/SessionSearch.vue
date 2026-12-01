@@ -1,21 +1,35 @@
 <script setup lang="ts">
-// Find a session (Ctrl/⌘+K, or the sidebar's search): before anything is
-// typed, the sessions that need the user and the ones opened lately; then
-// the sessions whose title, project or assistant matches, and below them the
+// Find a session, project or assistant (Ctrl/⌘+K, or the sidebar's search):
+// before anything is typed, the sessions that need the user and the ones
+// opened lately; then the projects and assistants whose name (or project
+// description) matches, the sessions whose title, project or assistant does, and below them the
 // ones whose messages do (the server's full-text index, a snippet each).
 // Picking a message hit opens its session at that message.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '../../i18n'
 import { rumu } from '../../lib/api'
+import { assistantCat } from '../../lib/assistantFace'
 import { layout } from '../../lib/layout'
-import { allSessions, namesOf, type MachineSession } from '../../lib/machines'
-import { isUnseen, openSession, sessionStatus, state } from '../../lib/store'
+import {
+  allSessions,
+  compatible,
+  machineLabel,
+  machines,
+  multiMachine,
+  namesOf,
+  switchMachine,
+  type MachineName,
+  type MachineSession,
+} from '../../lib/machines'
+import { isUnseen, openSession, sessionStatus, startSessionIn, state } from '../../lib/store'
 import { tabs } from '../../lib/state/tabs'
 import { focusTarget, toast } from '../../lib/state/ui'
+import type { Assistant, Project } from '../../lib/types'
 import Icon from '../ui/Icon.vue'
 import Modal from '../ui/Modal.vue'
 import SessionDot from '../ui/SessionDot.vue'
 import ProjectSeal from '../brand/ProjectSeal.vue'
+import AssistantAvatar from '../brand/AssistantAvatar.vue'
 
 interface Hit {
   session: string
@@ -23,11 +37,29 @@ interface Hit {
   snippet: string
 }
 
-interface Item {
-  s: MachineSession
-  /** A message hit: the node to open at, and the text around the match. */
-  hit?: Hit
+/** A session (with a message hit: the node to open at, and the text
+ *  around the match), or a project or assistant to start a session with. */
+type Item =
+  | { kind: 'session'; s: MachineSession; hit?: Hit }
+  | { kind: 'project'; p: Project; machine: MachineName }
+  | { kind: 'assistant'; a: Assistant; machine: MachineName }
+
+const session = (s: MachineSession, hit?: Hit): Item => ({ kind: 'session', s, hit })
+
+function keyOf(item: Item): string {
+  return item.kind === 'session'
+    ? item.s.id
+    : `${item.machine}/${item.kind === 'project' ? item.p.id : item.a.id}`
 }
+
+/** Every machine the search reaches: this one, and the others that speak
+ *  this page's protocol. */
+const reached = computed<MachineName[]>(() => [
+  machines.current,
+  ...machines.all
+    .filter((m) => m.name !== machines.current && m.connected && compatible(m))
+    .map((m) => m.name),
+])
 
 const query = ref('')
 const picked = ref(0)
@@ -63,10 +95,25 @@ const sections = computed<{ title: string; items: Item[] }[]>(() => {
       })
       .slice(0, 8)
     return [
-      { title: t('chat.sidebar.attention'), items: needing.map((s) => ({ s })) },
-      { title: t('chat.search.recent'), items: recent.map((s) => ({ s })) },
+      { title: t('chat.sidebar.attention'), items: needing.map((s) => session(s)) },
+      { title: t('chat.search.recent'), items: recent.map((s) => session(s)) },
     ].filter((sec) => sec.items.length)
   }
+  const has = (...xs: (string | undefined)[]) => xs.some((x) => x?.toLowerCase().includes(q))
+  const projects = reached.value
+    .flatMap((machine) =>
+      namesOf(machine)
+        .projects.filter((p) => has(p.name, p.description))
+        .map((p): Item => ({ kind: 'project', p, machine })),
+    )
+    .slice(0, 4)
+  const assistants = reached.value
+    .flatMap((machine) =>
+      namesOf(machine)
+        .assistants.filter((a) => has(a.name))
+        .map((a): Item => ({ kind: 'assistant', a, machine })),
+    )
+    .slice(0, 4)
   const named = sessions.value
     .filter((s) =>
       [s.title, projectOf(s)?.name ?? '', assistantName(s)].some((x) => x.toLowerCase().includes(q)),
@@ -76,10 +123,12 @@ const sections = computed<{ title: string; items: Item[] }[]>(() => {
   const hits = found.value?.q === query.value.trim() ? found.value.hits : []
   const said = hits.flatMap((hit) => {
     const s = byId.value.get(hit.session)
-    return s && !shown.has(s.id) ? [{ s, hit }] : []
+    return s && !shown.has(s.id) ? [session(s, hit)] : []
   })
   return [
-    { title: t('chat.search.sessions'), items: named.map((s) => ({ s })) },
+    { title: t('projects.title'), items: projects },
+    { title: t('assistants.title'), items: assistants },
+    { title: t('chat.search.sessions'), items: named.map((s) => session(s)) },
     { title: t('chat.search.messages'), items: said },
   ].filter((sec) => sec.items.length)
 })
@@ -123,10 +172,16 @@ watch(query, (q) => {
   if (!text) return
   timer = setTimeout(async () => {
     try {
-      const res = await rumu.request<{ hits: Hit[]; terms: string[] }>('session.search', {
-        query: text,
-        limit: 12,
-      })
+      // Each machine indexes its own sessions: ask them all, theirs after ours.
+      const all = await Promise.allSettled(
+        reached.value.map((m) =>
+          rumu.request<{ hits: Hit[]; terms: string[] }>('session.search', { query: text, limit: 12 }, m),
+        ),
+      )
+      const ok = all.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+      const failed = all.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (!ok.length && failed) throw failed.reason
+      const res = { hits: ok.flatMap((r) => r.hits), terms: [...new Set(ok.flatMap((r) => r.terms))] }
       if (query.value.trim() === text) found.value = { q: text, ...res }
     } catch (err) {
       toast('error', t('errors.searchSessions'), (err as Error).message)
@@ -153,6 +208,13 @@ function pick(item: Item | undefined): void {
   if (!item) return
   close()
   layout.sidebarOpen = false
+  if (item.kind !== 'session') {
+    // a new session with it, on its machine (as the sidebar's + does)
+    void switchMachine(item.machine).then(() =>
+      item.kind === 'project' ? startSessionIn(item.p.id) : startSessionIn(null, item.a.id),
+    )
+    return
+  }
   if (item.hit) focusTarget.value = { session: item.s.id, node: item.hit.node }
   void openSession(item.s.id)
 }
@@ -228,7 +290,7 @@ function indexOf(item: Item): number {
         <p class="px-2.5 pt-2 pb-1 text-micro font-bold text-ink-3">{{ sec.title }}</p>
         <button
           v-for="item in sec.items"
-          :key="sec.title + item.s.id"
+          :key="sec.title + keyOf(item)"
           type="button"
           :data-i="indexOf(item)"
           class="flex w-full min-w-0 flex-col gap-0.5 rounded-control px-2.5 py-2 text-left text-secondary"
@@ -236,7 +298,39 @@ function indexOf(item: Item): number {
           @mousemove="picked = indexOf(item)"
           @click="pick(item)"
         >
-          <span class="flex w-full min-w-0 items-center gap-2">
+          <span v-if="item.kind !== 'session'" class="flex w-full min-w-0 items-center gap-2">
+            <ProjectSeal v-if="item.kind === 'project'" :project="item.p" :size="14" class="flex-none" />
+            <AssistantAvatar
+              v-else
+              :id="item.a.id"
+              :cat="assistantCat(item.a)"
+              :size="14"
+              class="flex-none"
+            />
+            <span class="flex-none truncate">
+              <template
+                v-for="(part, k) in marked(item.kind === 'project' ? item.p.name : item.a.name, terms)"
+                :key="k"
+              >
+                <mark v-if="part.hit" class="rounded-[3px] bg-brand-soft text-brand-strong">{{
+                  part.text
+                }}</mark>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </span>
+            <span
+              v-if="multiMachine"
+              class="order-last inline-flex flex-none items-center gap-1 text-micro text-ink-3"
+            >
+              <Icon name="machine" :size="11" />{{ machineLabel(item.machine) }}
+            </span>
+            <span
+              v-if="item.kind === 'project' && item.p.description"
+              class="min-w-0 flex-1 truncate text-meta text-ink-3"
+              >{{ item.p.description }}</span
+            >
+          </span>
+          <span v-else class="flex w-full min-w-0 items-center gap-2">
             <span class="flex size-2 flex-none items-center justify-center">
               <SessionDot :session="item.s" />
             </span>
@@ -256,7 +350,10 @@ function indexOf(item: Item): number {
               <span class="truncate">{{ projectOf(item.s)!.name }}</span>
             </span>
           </span>
-          <span v-if="item.hit?.snippet" class="truncate pl-4 text-meta text-ink-3">
+          <span
+            v-if="item.kind === 'session' && item.hit?.snippet"
+            class="truncate pl-4 text-meta text-ink-3"
+          >
             <template v-for="(part, k) in marked(item.hit.snippet, terms)" :key="k">
               <mark v-if="part.hit" class="rounded-[3px] bg-brand-soft text-brand-strong">{{
                 part.text

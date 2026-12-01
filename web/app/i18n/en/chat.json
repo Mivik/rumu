@@ -36,7 +36,7 @@
   },
   "search": {
     "label": "Search",
-    "placeholder": "Search session titles, projects and messages",
+    "placeholder": "Search sessions, projects, assistants and messages",
     "recent": "Recently opened",
     "sessions": "Sessions",
     "messages": "Messages",

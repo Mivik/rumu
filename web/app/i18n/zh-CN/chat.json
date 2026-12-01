@@ -36,7 +36,7 @@
   },
   "search": {
     "label": "搜索",
-    "placeholder": "搜索会话标题、项目和消息",
+    "placeholder": "搜索会话、项目、助手和消息",
     "recent": "最近打开",
     "sessions": "会话",
     "messages": "消息",
