@@ -3372,8 +3372,9 @@ async fn search_sessions_and_cards_by_scope() {
     );
 
     // Session scope: BM25-ranked matches across node kinds (user text,
-    // assistant text + tool args, tool-result text, notes); equal scores are
-    // newest first by node time. The tool result is downweighted.
+    // assistant text + tool args, tool-result text); equal scores are newest
+    // first by node time. The tool result is downweighted; the note (N1)
+    // is not indexed.
     let out = plugin
         .call_tool(
             "search",
@@ -3387,11 +3388,10 @@ async fn search_sessions_and_cards_by_scope() {
     assert_eq!(
         hit_addrs(&out.content.text),
         [
-            format!("@rumu:/sessions/{s1}/N1"),
+            format!("@rumu:/sessions/{s2}/U2"),
             format!("@rumu:/sessions/{s1}/U1"),
             format!("@rumu:/sessions/{s1}/A1"),
             format!("@rumu:/sessions/{s1}/T1"),
-            format!("@rumu:/sessions/{s2}/U2"),
         ],
         "{}",
         out.content.text
@@ -3400,13 +3400,15 @@ async fn search_sessions_and_cards_by_scope() {
     // time and a quoted snippet.
     assert!(
         out.content.text.starts_with(&format!(
-            "session @rumu:/sessions/{s1}  \"ssh setup\"\n  N1  note "
+            "session @rumu:/sessions/{s2}  \"older chat\"\n  U2  user "
         )),
         "{}",
         out.content.text
     );
     assert!(
-        out.content.text.contains("  \"ssh-agent notes\""),
+        out.content
+            .text
+            .contains("  \"fix the ssh config on the server\""),
         "{}",
         out.content.text
     );
@@ -3473,7 +3475,7 @@ async fn search_sessions_and_cards_by_scope() {
         .await
         .unwrap();
     assert!(
-        out.content.text.contains("(+3 more hits)"),
+        out.content.text.contains("(+2 more hits)"),
         "{}",
         out.content.text
     );

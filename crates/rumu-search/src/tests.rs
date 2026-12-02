@@ -67,12 +67,18 @@ fn sessions_filter_tool_results_count_half_and_ties_are_newest_first() {
         content: Content::marker(&rumu_core::SessionRoot::default()),
     };
     index.upsert(&node("a", "mark", 5, marker), 5);
+    // So is a note with text.
+    let note = NodeBody::Note {
+        source: "memory".into(),
+        content: Content::text("deploy"),
+    };
+    index.upsert(&node("a", "note", 6, note), 7);
     // The same node twice is one document.
     index.upsert(&user("a", "new", 2, "deploy"), 6);
     index.flush();
     let mut nodes = index.node_ids(&sid("a")).unwrap();
     nodes.sort();
-    assert_eq!(nodes, ["mark", "new", "old", "tool"]);
+    assert_eq!(nodes, ["mark", "new", "note", "old", "tool"]);
     index.delete_session(&sid("a"));
     assert_eq!(
         ids(&index.search("deploy", &[sid("a"), sid("b")], 10).unwrap()),

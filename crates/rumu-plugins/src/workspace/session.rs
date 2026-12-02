@@ -506,7 +506,7 @@ impl WorkspacePlugin {
 
     /// The session half of `search`: the history index's BM25-ranked nodes
     /// (see `rumu_search`) over user text, assistant text + tool-call args,
-    /// tool-result text and note text. Any query word matches (OR); equal
+    /// and tool-result text, not notes. Any query word matches (OR); equal
     /// scores are newest first, and tool results are downweighted.
     /// Read-only — no `card.use` markers.
     pub(super) async fn session_search(

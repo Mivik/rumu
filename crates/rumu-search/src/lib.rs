@@ -34,7 +34,7 @@ use tracing::warn;
 
 /// Bumped whenever what is indexed or how it is tokenized changes: an index
 /// of another version is rebuilt.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Commit once writes have paused this long ...
 pub const COMMIT_AFTER: Duration = Duration::from_secs(2);
 /// ... or this long after the first uncommitted one.
@@ -55,8 +55,10 @@ const LOOKUP_TOOLS: [&str; 3] = ["read", "list", "search"];
 
 /// The text a search matches against, with the node's kind label: user
 /// text, assistant text + tool-call args (bar [`LOOKUP_TOOLS`]), tool-result
-/// text, note text — images as their `[image: …]` placeholder. Markers
-/// (empty-text notes) carry nothing searchable.
+/// text — images as their `[image: …]` placeholder. Notes carry nothing
+/// searchable: most are context injected into many sessions alike (recalled
+/// cards, catalogs, intros), so a query matching a much-used card would hit
+/// every session.
 pub fn searchable(body: &NodeBody) -> Option<(&'static str, String)> {
     match body {
         NodeBody::User { content } => Some(("user", content.rendered())),
@@ -78,9 +80,6 @@ pub fn searchable(body: &NodeBody) -> Option<(&'static str, String)> {
             Some(("assistant", text))
         }
         NodeBody::ToolResult { content, .. } => Some(("tool_result", content.rendered())),
-        NodeBody::Note { content, .. } if !content.text.is_empty() => {
-            Some(("note", content.rendered()))
-        }
         NodeBody::Note { .. } => None,
     }
 }
