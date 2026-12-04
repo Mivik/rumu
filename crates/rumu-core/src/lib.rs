@@ -18,6 +18,7 @@ mod schema;
 mod settings;
 mod skill;
 mod task;
+mod term;
 mod workspace;
 
 pub use addr::*;
@@ -34,6 +35,7 @@ pub use schema::*;
 pub use settings::*;
 pub use skill::*;
 pub use task::*;
+pub use term::*;
 pub use workspace::*;
 
 /// Runtime-typed paths (workspace roots and machine addresses) and

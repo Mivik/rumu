@@ -38,6 +38,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jiff = "1.0"
 json-patch = "5"
 matchit = "0.8"
+nix = { version = "0.31", default-features = false, features = ["term", "fs"] }
 process-wrap = { version = "10", default-features = false, features = ["tokio1", "process-session", "job-object"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

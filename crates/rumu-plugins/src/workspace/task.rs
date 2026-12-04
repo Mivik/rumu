@@ -14,8 +14,8 @@
 
 use async_trait::async_trait;
 use rumu_core::{
-    Cx, OUTPUT_LIMIT, RUMU_WORKSPACE, TaskId, TaskInfo, TaskKind, Timestamp, ToolError, ToolOutput,
-    now,
+    Cx, OUTPUT_LIMIT, RUMU_WORKSPACE, TaskId, TaskInfo, TaskKind, TermCleaner, Timestamp,
+    ToolError, ToolOutput, now,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -287,6 +287,7 @@ fn summary(cx: &Cx, info: &TaskInfo, output: &str) -> Result<String, ToolError> 
     let now = now();
     let mut text = header(info, now);
     let path = format!("{WS}:/tasks/{}/output", info.id);
+    let output = TermCleaner::clean(output);
     let lines: Vec<&str> = output.lines().collect();
     if let Some(child) = sub_agent(info) {
         let tasks = cx.history().tasks(&info.session)?;
@@ -337,6 +338,7 @@ fn summary(cx: &Cx, info: &TaskInfo, output: &str) -> Result<String, ToolError> 
 /// result once the task ended. Watch events number their lines in it, so
 /// `offset` / `limit` land on the same lines.
 pub(super) fn output_view(info: &TaskInfo, output: &str) -> String {
+    let output = TermCleaner::clean(output);
     let mut text = if output.is_empty() {
         "(no output yet)".to_owned()
     } else {

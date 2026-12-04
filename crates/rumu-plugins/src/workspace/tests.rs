@@ -3743,6 +3743,52 @@ async fn bash_streams_progress_chunks() {
     assert!(chunks.contains("two"), "chunks: {chunks:?}");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_streams_term_progress_and_cleans_model_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugin, host, cx, _home) = setup(dir.path(), false);
+    let out = plugin
+        .call_tool(
+            "bash",
+            json!({ "command": "printf '\\033[31mred\\033[0m\\n\\033]9;4;1;40\\007'" }),
+            &cx,
+        )
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{}", out.content.text);
+    assert_eq!(out.content.text, "exit code: 0\nred\n");
+
+    let events = host.progress.lock().unwrap();
+    let raw_append: String = events
+        .iter()
+        .filter_map(|(_, _, p)| match p {
+            rumu_core::Progress::Append(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        raw_append.contains("\x1b[31mred\x1b[0m"),
+        "append should stay raw: {raw_append:?}"
+    );
+    assert!(
+        raw_append.contains("\x1b]9;4;1;40\x07"),
+        "append should keep OSC: {raw_append:?}"
+    );
+
+    let has_progress = events.iter().any(|(_, _, p)| match p {
+        rumu_core::Progress::Data(tagged) if tagged.tag == "term.progress" => {
+            tagged.decode::<rumu_core::TermProgress>()
+                == Some(rumu_core::TermProgress {
+                    state: rumu_core::TermProgressState::Normal,
+                    percent: Some(40),
+                })
+        }
+        _ => false,
+    });
+    assert!(has_progress, "expected term.progress 40% in {events:?}");
+}
+
 /// `tail` keeps the last lines for the model, but streams all of them and
 /// keeps the command's own exit code.
 #[tokio::test]

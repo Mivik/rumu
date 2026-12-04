@@ -24,12 +24,14 @@ import { findAgentChild, openAgentView, state, useBranchView } from '../../lib/s
 import { argsOf, bashExtraArgs, bashTimeout, displayCall } from '../../lib/toolrows'
 import { vFollow } from '../../lib/motion'
 import { argSummary, fmtThought, shortId } from '../../lib/util'
+import { plainTerm, termProgressOf } from '../../lib/term'
 import { toolIcon } from '../../lib/toolIcon'
 import Icon from '../ui/Icon.vue'
 import Chip from '../ui/Chip.vue'
 import BashView from './BashView.vue'
 import CodeCalls from './CodeCalls.vue'
 import JsonTree from './JsonTree.vue'
+import TermProgressBar from './TermProgressBar.vue'
 
 const props = defineProps<{ step: ActivityRunning }>()
 
@@ -51,6 +53,7 @@ const rows = computed(() => {
     const quietFor = now.value - Math.max(start, progress?.at ?? 0)
     const child = call.name === 'agent' ? findAgentChild(call.call_id) : null
     const timeout = call.name === 'bash' ? bashTimeout(args) : null
+    const rawProgress = progress?.text ?? ''
     return {
       call,
       args,
@@ -59,7 +62,9 @@ const rows = computed(() => {
       open: opened.has(call.call_id),
       description: typeof args?.description === 'string' ? args.description.trim() : '',
       target: argSummary(call),
-      progress: progress?.text ?? '',
+      rawProgress,
+      progress: plainTerm(rawProgress),
+      termProgress: termProgressOf(progress?.data),
       elapsed: fmtThought(now.value - start),
       extra: bashExtraArgs(args),
       timeout: timeout === null ? null : fmtThought(timeout * 1000),
@@ -137,6 +142,7 @@ function tail(text: string): string {
           >
             {{ t('tools.row.openSubAgent') }}
           </Chip>
+          <TermProgressBar v-if="r.termProgress" :progress="r.termProgress" />
           <span
             class="text-micro tabular-nums"
             :class="r.stalled ? 'text-warn' : 'text-ink-3'"
@@ -158,9 +164,10 @@ function tail(text: string): string {
         <BashView
           v-if="r.call.name === 'bash'"
           class="reveal"
-          :output="r.progress"
+          :output="r.rawProgress"
           :failed="false"
           running
+          terminal
           :command="strArg(r, 'command')"
           :args="r.extra"
         />

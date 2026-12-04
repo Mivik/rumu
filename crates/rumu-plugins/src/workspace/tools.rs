@@ -2,12 +2,15 @@
 //! implementations over the workspace backends. Paths in the `@rumu`
 //! virtual workspace are routed to their nodes by [`super::vfs`].
 
+use std::time::{Duration, Instant};
+
 use rumu_cards::Cards;
 use rumu_core::{
     Artifact, ArtifactKind, Effect, INVOKE_OUTPUT_LIMIT, Manifest, PathState, Progress,
-    RUMU_WORKSPACE, SCRATCH_WORKSPACE, Structured, ToolError, ToolOutput, ToolResult,
-    ToolResultExt, ToolSpec, Utf8TypedPathBuf, Utf8UnixPathBuf, Workspace, WorkspaceUse,
-    parse_args, resolve_state, tool_schema, truncate_middle,
+    RUMU_WORKSPACE, SCRATCH_WORKSPACE, Structured, Tagged, TermCleaner, TermProgress,
+    TermProgressState, ToolError, ToolOutput, ToolResult, ToolResultExt, ToolSpec,
+    Utf8TypedPathBuf, Utf8UnixPathBuf, Workspace, WorkspaceUse, parse_args, resolve_state,
+    tool_schema, truncate_middle,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -1057,20 +1060,56 @@ impl WorkspacePlugin {
         // foreground call (moving it to the background); a background one
         // without `watch` ends when the command exits, `task.kill` kills it,
         // or its owner aborts.
-        let mut on_chunk = |chunk: &str| {
-            cx.progress(Progress::Append(chunk.to_owned()));
+        const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+        enum BashRun {
+            Exec(std::result::Result<ExecOutput, BackendError>),
+            WatchEnded(String),
+        }
+        let mut cleaner = TermCleaner::default();
+        let mut last_progress = TermProgress {
+            state: TermProgressState::None,
+            percent: None,
+        };
+        let mut last_progress_at: Option<Instant> = None;
+        let run = {
+            let mut on_chunk = |chunk: &str| {
+                cx.progress(Progress::Append(chunk.to_owned()));
+                if let Some(watch) = &watch {
+                    watch.push(chunk);
+                }
+                let (_, events) = cleaner.push(chunk);
+                let now = Instant::now();
+                for ev in events {
+                    let state_changed = ev.state != last_progress.state;
+                    let percent_tick = ev.percent != last_progress.percent
+                        && last_progress_at
+                            .is_none_or(|t| now.duration_since(t) >= PROGRESS_INTERVAL);
+                    if state_changed || percent_tick {
+                        cx.progress(Progress::Data(Tagged::new(&ev)));
+                        last_progress = ev;
+                        last_progress_at = Some(now);
+                    }
+                }
+            };
             if let Some(watch) = &watch {
-                watch.push(chunk);
+                let exec = backend.exec(&command, &mut on_chunk);
+                match watch.run(exec, cx).await {
+                    Ok(exec) => BashRun::Exec(exec),
+                    Err(ended) => BashRun::WatchEnded(ended),
+                }
+            } else {
+                BashRun::Exec(backend.exec(&command, &mut on_chunk).await)
             }
         };
-        let exec: std::result::Result<ExecOutput, BackendError> = if let Some(watch) = &watch {
-            let exec = backend.exec(&command, &mut on_chunk);
-            match watch.run(exec, cx).await {
-                Ok(exec) => exec,
-                Err(ended) => return Ok(ToolOutput::ok(ended).with_effects(effects)),
-            }
-        } else {
-            backend.exec(&command, &mut on_chunk).await
+        if last_progress.state != TermProgressState::None {
+            cx.progress(Progress::Data(Tagged::new(&TermProgress {
+                state: TermProgressState::None,
+                percent: None,
+            })));
+        }
+        let exec = match run {
+            BashRun::Exec(exec) => exec,
+            BashRun::WatchEnded(ended) => return Ok(ToolOutput::ok(ended).with_effects(effects)),
         };
         match exec {
             Ok(out) => Ok(BashOutcome {
@@ -1080,7 +1119,7 @@ impl WorkspacePlugin {
                 output: last_lines(
                     match &watch {
                         Some(watch) => watch.tail(cx),
-                        None => out.combined,
+                        None => TermCleaner::clean(&out.combined),
                     },
                     args.tail,
                 ),

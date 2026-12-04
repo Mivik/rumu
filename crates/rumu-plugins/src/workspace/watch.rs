@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use regex::Regex;
 use rumu_core::{
-    BranchKind, Content, Cx, Inbox, Post, RUMU_WORKSPACE, Structured, TaskId, ToolError,
-    ToolResult, truncate_middle,
+    BranchKind, Content, Cx, Inbox, Post, RUMU_WORKSPACE, Structured, TaskId, TermCleaner,
+    ToolError, ToolResult, truncate_middle,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -173,6 +173,7 @@ impl Batch {
 /// The scan of the command's output so far.
 #[derive(Default)]
 struct Scan {
+    cleaner: TermCleaner,
     /// The unfinished last line, up to [`LINE_MAX`] bytes.
     partial: String,
     /// Bytes of `partial` already posted (without `match`, a quiet gap posts
@@ -360,22 +361,37 @@ impl Watch {
         if s.until.is_some() {
             return;
         }
-        s.open = !chunk.ends_with('\n');
-        let mut rest = chunk;
-        while let Some(i) = rest.find('\n') {
-            append_capped(&mut s.partial, &rest[..i]);
-            rest = &rest[i + 1..];
+        let (completed, _) = s.cleaner.push(chunk);
+        for line in completed.split_terminator('\n') {
+            let mut full = String::new();
+            append_capped(&mut full, line);
+            if s.shown > 0 && !full.starts_with(s.partial.get(..s.shown).unwrap_or("")) {
+                s.shown = 0;
+            }
+            s.partial.clear();
             s.seen += 1;
-            let line = std::mem::take(&mut s.partial);
-            if self.scan_line(s, s.seen, &line, now) {
+            if self.scan_line(s, s.seen, &full, now) {
                 break;
             }
         }
-        if s.until.is_none() && !rest.is_empty() {
-            append_capped(&mut s.partial, rest);
-            if self.filter.is_none() {
-                s.batch.touch(now);
-                s.heard(now);
+        if s.until.is_none() {
+            let partial = s.cleaner.partial().to_owned();
+            if partial.is_empty() {
+                s.partial.clear();
+                s.shown = 0;
+                s.open = false;
+            } else {
+                let mut next = String::new();
+                append_capped(&mut next, &partial);
+                if s.shown > 0 && !next.starts_with(s.partial.get(..s.shown).unwrap_or("")) {
+                    s.shown = 0;
+                }
+                s.partial = next;
+                s.open = true;
+                if self.filter.is_none() {
+                    s.batch.touch(now);
+                    s.heard(now);
+                }
             }
         }
         drop(scan);
@@ -506,7 +522,7 @@ impl Watch {
         // line. (Later trimming of the buffer shifts older events' numbers.)
         let lines = s.seen + usize::from(s.open);
         let view = match cx.history().task(&self.task) {
-            Ok(Some((_, output))) => output.lines().count(),
+            Ok(Some((_, output))) => TermCleaner::clean(&output).lines().count(),
             _ => lines,
         };
         let at = |n: usize| (n + view).saturating_sub(lines).max(1);

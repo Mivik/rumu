@@ -208,11 +208,18 @@ impl Drop for ProcessTree {
 /// Pump a spawned child's stdout/stderr through `on_chunk` and aggregate them
 /// until the shell exits and the pipes close, or [`DRAIN_AFTER_EXIT`] after
 /// the exit when something it started still holds them.
-async fn collect_stream(
+async fn collect_stream<P>(
     tree: &mut ProcessTree,
+    pty: Option<P>,
     on_chunk: &mut (dyn for<'a> FnMut(&'a str) + Send),
-) -> Result<(Vec<u8>, Vec<u8>, i32)> {
+) -> Result<(Vec<u8>, Vec<u8>, i32)>
+where
+    P: AsyncRead + Unpin + Send + 'static,
+{
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    if let Some(pty) = pty {
+        tokio::spawn(read_pipe(pty, false, tx.clone()));
+    }
     if let Some(out) = tree.child.stdout().take() {
         tokio::spawn(read_pipe(out, false, tx.clone()));
     }
@@ -282,6 +289,60 @@ async fn collect_stream(
 // ---------------------------------------------------------------------------
 // local
 // ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+fn attach_half_pty(command: &mut Command) -> Option<tokio::fs::File> {
+    use std::os::fd::AsFd;
+
+    use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+    use nix::pty::{OpenptyResult, Winsize, openpty};
+    use nix::sys::termios::{OutputFlags, SetArg, tcgetattr, tcsetattr};
+
+    let mut setup = || -> std::io::Result<tokio::fs::File> {
+        let winsize = Winsize {
+            ws_row: 30,
+            ws_col: 120,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let OpenptyResult { master, slave } = openpty(Some(&winsize), None)?;
+        // Keep newlines as LF rather than translating them to CRLF.
+        let mut tio = tcgetattr(&slave)?;
+        tio.output_flags.remove(OutputFlags::OPOST);
+        tcsetattr(&slave, SetArg::TCSANOW, &tio)?;
+
+        fcntl(master.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
+        fcntl(slave.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
+
+        // Blocking File reader avoids macOS kqueue missing PTY EOF wakeups.
+        let reader = tokio::fs::File::from_std(std::fs::File::from(master));
+        let slave_err = slave.try_clone()?;
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(slave_err))
+            .stderr(Stdio::from(slave))
+            .env("TERM", "xterm-256color")
+            .env("TERM_PROGRAM", "ghostty")
+            .env("COLUMNS", "120")
+            .env("LINES", "30")
+            .env("PAGER", "cat")
+            .env("GIT_PAGER", "cat")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        Ok(reader)
+    };
+
+    match setup() {
+        Ok(rx) => Some(rx),
+        Err(e) => {
+            tracing::warn!(error = %e, "half-PTY setup failed; falling back to pipes");
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            None
+        }
+    }
+}
 
 pub(crate) struct LocalBackend {
     pub root: PathBuf,
@@ -416,13 +477,17 @@ impl Backend for LocalBackend {
             )
         })?;
         let mut command = Command::new(shell);
-        command
-            .arg("-c")
-            .arg(&script)
-            .current_dir(&self.root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.arg("-c").arg(&script).current_dir(&self.root);
+        #[cfg(unix)]
+        let pty = attach_half_pty(&mut command);
+        #[cfg(not(unix))]
+        let pty: Option<tokio::io::Empty> = {
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            None
+        };
         let mut tree = ProcessTree::spawn(command).map_err(|source| {
             IoError::new(
                 "spawning",
@@ -430,7 +495,7 @@ impl Backend for LocalBackend {
                 source,
             )
         })?;
-        let (stdout, stderr, code) = collect_stream(&mut tree, on_chunk).await?;
+        let (stdout, stderr, code) = collect_stream(&mut tree, pty, on_chunk).await?;
         let mut combined = String::from_utf8_lossy(&stdout).into_owned();
         let stderr = String::from_utf8_lossy(&stderr);
         if !stderr.trim().is_empty() {
@@ -694,7 +759,8 @@ impl Backend for SshBackend {
         let mut tree = ProcessTree::spawn(command).map_err(|source| {
             IoError::new("spawning", format!("ssh exec on {}", self.host), source)
         })?;
-        let (stdout, stderr, code) = collect_stream(&mut tree, on_chunk).await?;
+        let (stdout, stderr, code) =
+            collect_stream(&mut tree, None::<tokio::io::Empty>, on_chunk).await?;
         // stderr of the local ssh process itself (not the remote command)
         // rides along after the combined stream.
         let mut combined = String::from_utf8_lossy(&stdout).into_owned();
@@ -778,6 +844,45 @@ mod tests {
         let mut decoder = Utf8Chunks::default();
         assert_eq!(decoder.push(b"x\xffy\xe4\xb8"), "x\u{fffd}y");
         assert_eq!(decoder.finish(), "\u{fffd}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exec_uses_half_pty_without_stdin_or_crlf() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = LocalBackend {
+            root: dir.path().to_owned(),
+        };
+        let out = backend
+            .exec(
+                "test -t 1 && echo tty; test -t 0 || echo nostdin",
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0);
+        assert_eq!(out.combined, "tty\nnostdin\n");
+
+        let out = backend
+            .exec("printf 'a\\nb\\n'", &mut |_| {})
+            .await
+            .unwrap();
+        assert_eq!(out.combined, "a\nb\n");
+
+        let mut chunks = String::new();
+        let out = backend
+            .exec("printf '\\033]9;4;1;50\\007done\\n'", &mut |c| {
+                chunks.push_str(c)
+            })
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0);
+        assert!(chunks.contains("\x1b]9;4;1;50\x07"), "{chunks:?}");
+        assert!(
+            out.combined.contains("\x1b]9;4;1;50\x07"),
+            "{:?}",
+            out.combined
+        );
     }
 
     #[cfg(unix)]
