@@ -3996,6 +3996,102 @@ async fn task_read_renders_status_and_output() {
     );
 }
 
+#[tokio::test]
+async fn task_read_shows_live_progress() {
+    use rumu_core::{
+        Tagged, TaskId, TaskInfo, TaskKind, TaskStatus, TermProgress, TermProgressState,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let plugin = deck_plugin(home.path());
+    let host = FakeRuntime::arc();
+    let cx = host.cx();
+    let base = TaskInfo {
+        id: TaskId::from("t1"),
+        session: cx.session.clone(),
+        branch: cx.branch.clone(),
+        call_id: "c1".into(),
+        kind: TaskKind::Tool {
+            name: "bash".into(),
+            args_summary: "cargo build".into(),
+        },
+        summary: "cargo build".into(),
+        status: TaskStatus::Running,
+        started_at: 1,
+        ended_at: None,
+        truncated: false,
+        is_error: false,
+        result: None,
+        data: Some(Tagged::new(&TermProgress {
+            state: TermProgressState::Normal,
+            percent: Some(42),
+        })),
+    };
+    host.tasks
+        .lock()
+        .unwrap()
+        .push((base.clone(), String::new()));
+
+    let out = plugin
+        .call_tool("read", json!({ "path": "@rumu:/tasks/t1" }), &cx)
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{}", out.content.text);
+    assert!(
+        out.content.text.contains("\nstatus: running for "),
+        "{}",
+        out.content.text
+    );
+    assert_eq!(out.content.text.lines().nth(2), Some("progress: 42%"));
+
+    let listing = plugin
+        .call_tool("list", json!({ "path": "@rumu:/tasks" }), &cx)
+        .await
+        .unwrap();
+    assert!(!listing.is_error, "{}", listing.content.text);
+    assert!(
+        entries(&listing.content.text)
+            .lines()
+            .any(|l| l.starts_with("@rumu:/tasks/t1  running") && l.ends_with("  · 42%")),
+        "{}",
+        listing.content.text
+    );
+
+    // Finished tasks never show a stale progress line.
+    {
+        let mut tasks = host.tasks.lock().unwrap();
+        tasks[0].0.status = TaskStatus::Done;
+        tasks[0].0.ended_at = Some(2);
+    }
+    let done = plugin
+        .call_tool("read", json!({ "path": "@rumu:/tasks/t1" }), &cx)
+        .await
+        .unwrap();
+    assert!(
+        !done.content.text.contains("progress:"),
+        "{}",
+        done.content.text
+    );
+
+    // Indeterminate and warning/error states while running.
+    {
+        let mut tasks = host.tasks.lock().unwrap();
+        tasks[0].0.status = TaskStatus::Running;
+        tasks[0].0.ended_at = None;
+        tasks[0].0.data = Some(Tagged::new(&TermProgress {
+            state: TermProgressState::Indeterminate,
+            percent: None,
+        }));
+    }
+    let busy = plugin
+        .call_tool("read", json!({ "path": "@rumu:/tasks/t1" }), &cx)
+        .await
+        .unwrap();
+    assert_eq!(
+        busy.content.text.lines().nth(2),
+        Some("progress: busy (no percentage)")
+    );
+}
+
 /// A sub-agent's tasks nest under its own in `list @rumu:/tasks`, and its
 /// summary says what it is doing now: its tasks and its latest nodes.
 #[tokio::test]
