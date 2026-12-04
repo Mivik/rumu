@@ -229,8 +229,9 @@ struct BashArgs {
     /// return only the last N lines of output; the user still sees all of it
     /// live, and the exit code stays the command's (unlike `| tail`)
     tail: Option<usize>,
-    /// with `background: true`: send new output lines to you as notes while
-    /// it runs (`{}` for every line)
+    /// with `background: true`: wake you mid-run on specific output signals,
+    /// errors (`match`/`until`) or stalls (`silence`), instead of waiting for
+    /// exit
     watch: Option<WatchArgs>,
 }
 
@@ -338,11 +339,15 @@ stdout+stderr (truncated to ~20k chars) and the exit code. A call still running 
 `timeout` (default 60s, max 600s) moves to the background. Disabled on read-only \
 workspaces and on the `@rumu` workspace. Give every call a \
 `description` (5-10 words, active voice): the transcript shows it as the call's summary. \
-`watch` (with `background: true`) delivers new output lines as notes that wake you, until the command exits, `until` matches, `task.kill` \
-or its lifetime ends. Prefer `match`/`until` \
-to piping into grep (pipes buffer lines), and make `match` cover failures too (Traceback, \
-Error, Killed): silence is not success. Use `tail`, not `| tail`, to keep only the end of \
-the output."
+Use `watch` (with `background: true`) only when you must react mid-run to specific signals, \
+errors (`match`/`until`) or stalls (`silence`): events arrive as notes that wake you, until \
+the command exits, `until` matches, `task.kill` or its lifetime ends. For ordinary long \
+commands (builds, tests, downloads), omit `watch` — `background: true` already wakes you on \
+exit and `read @rumu:/tasks/<id>` shows live progress and output. Filter noisy commands with \
+`match`/`until` (unfiltered `{}` is only for quiet streams and risks the flood guard), \
+prefer them to piping into grep (pipes buffer lines), and make `match` cover failures too \
+(Traceback, Error, Killed): silence is not success. Use `tail`, not `| tail`, to keep only \
+the end of the output."
                     .into(),
                 schema: tool_schema::<BashArgs>(),
                 background: true,

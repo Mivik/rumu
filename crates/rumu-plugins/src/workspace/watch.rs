@@ -27,17 +27,18 @@ use tracing::warn;
 
 use super::WorkspacePlugin;
 
-/// `bash`'s `watch` argument (`{}` watches every line).
+/// `bash`'s `watch` argument: pick the signals, errors or stalls that should
+/// wake you mid-run (empty `{}` watches every line — only for quiet streams).
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WatchArgs {
-    /// regex: only matching lines are events (all output still lands in
-    /// `@rumu:/tasks/<id>/output`)
+    /// regex: wake only on matching lines — e.g. specific signals or errors
+    /// (all output still lands in `@rumu:/tasks/<id>/output`)
     #[serde(rename = "match")]
     filter: Option<String>,
     /// regex: a matching line is the last event; the command is then killed
     until: Option<String>,
-    /// seconds: an event when no new output (matching lines with `match`)
+    /// seconds: wake when no new output (matching lines with `match`)
     /// came for this long
     silence: Option<u64>,
 }
