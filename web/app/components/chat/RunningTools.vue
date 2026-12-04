@@ -53,7 +53,6 @@ const rows = computed(() => {
     const quietFor = now.value - Math.max(start, progress?.at ?? 0)
     const child = call.name === 'agent' ? findAgentChild(call.call_id) : null
     const timeout = call.name === 'bash' ? bashTimeout(args) : null
-    const rawProgress = progress?.text ?? ''
     return {
       call,
       args,
@@ -62,8 +61,7 @@ const rows = computed(() => {
       open: opened.has(call.call_id),
       description: typeof args?.description === 'string' ? args.description.trim() : '',
       target: argSummary(call),
-      rawProgress,
-      progress: plainTerm(rawProgress),
+      progress: plainTerm(progress?.text ?? ''),
       termProgress: termProgressOf(progress?.data),
       elapsed: fmtThought(now.value - start),
       extra: bashExtraArgs(args),
@@ -164,10 +162,9 @@ function tail(text: string): string {
         <BashView
           v-if="r.call.name === 'bash'"
           class="reveal"
-          :output="r.rawProgress"
+          :output="r.progress"
           :failed="false"
           running
-          terminal
           :command="strArg(r, 'command')"
           :args="r.extra"
         />

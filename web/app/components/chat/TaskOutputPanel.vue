@@ -8,7 +8,7 @@ import { vFollow } from '../../lib/motion'
 import { callById } from '../../lib/state/derived'
 import { ensureAgentNodes, killTask, openTaskDetail, state, taskOutput, useTaskWatch } from '../../lib/store'
 import { taskCommand, taskElapsed, taskState, taskStatusIcon, taskStatusWord } from '../../lib/tasks'
-import { termProgressOf } from '../../lib/term'
+import { plainTerm, termProgressOf } from '../../lib/term'
 import { argsOf, bashExtraArgs } from '../../lib/toolrows'
 import { toolIcon } from '../../lib/toolIcon'
 import Icon from '../ui/Icon.vue'
@@ -18,7 +18,6 @@ import TermProgressBar from './TermProgressBar.vue'
 
 const task = computed(() => (state.taskDetail ? (state.tasks[state.taskDetail] ?? null) : null))
 const running = computed(() => task.value?.status === 'running')
-const isTerminal = computed(() => running.value && task.value?.kind.type === 'tool')
 const termProgress = computed(() => (running.value ? termProgressOf(task.value?.data) : null))
 
 const command = computed(() => (task.value ? taskCommand(task.value) : ''))
@@ -55,7 +54,7 @@ useTaskWatch(() => (task.value && running.value ? [task.value.id] : []))
 /** The live output while it runs, then the final result. */
 const output = computed(() => {
   const tk = task.value
-  return tk ? (running.value ? taskOutput(tk.id) : (tk.result?.text ?? '')) : ''
+  return tk ? (running.value ? plainTerm(taskOutput(tk.id)) : (tk.result?.text ?? '')) : ''
 })
 </script>
 
@@ -121,7 +120,6 @@ const output = computed(() => {
         :output="output"
         :failed="task.is_error"
         :running="running"
-        :terminal="isTerminal"
         :command="command"
         :args="args"
         fill

@@ -107,22 +107,15 @@ function bashOf(v: ToolRowView): {
   output: string
   failed: boolean
   running: boolean
-  terminal?: boolean
   command: string
   args: [string, unknown][]
 } {
   const own = { command: callArg(v, 'command'), args: bashExtraArgs(argsOf(v.row.call)) }
   const task = v.taskId ? state.tasks[v.taskId] : undefined
   if (!task) return { ...own, output: v.output, failed: v.status !== 'ok', running: false }
-  const live = taskOutput(task.id)
+  const live = plainTerm(taskOutput(task.id))
   const running = task.status === 'running'
-  return {
-    ...own,
-    output: running ? live : (task.result?.text ?? live),
-    failed: task.is_error,
-    running,
-    terminal: running,
-  }
+  return { ...own, output: running ? live : (task.result?.text ?? live), failed: task.is_error, running }
 }
 
 /** What a plugin's result renderer gets: the payload, its version and the

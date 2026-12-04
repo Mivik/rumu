@@ -12,15 +12,12 @@ import { vFollow } from '../../lib/motion'
 import { clipLive } from '../../lib/store'
 import { bashExit } from '../../lib/toolrows'
 import TermCommand from './TermCommand.vue'
-import TermScreen from './TermScreen.vue'
 
 const props = defineProps<{
   output: string
   /** The call did not succeed (a non-zero exit, a tool error, a block). */
   failed: boolean
   running?: boolean
-  /** Render raw terminal output with xterm.js instead of plain text. */
-  terminal?: boolean
   /** The command, shown above the output. */
   command?: string
   /** The call's other args (`bashExtraArgs`), as a raw line under it. */
@@ -66,20 +63,17 @@ const result = computed(() => {
         >
       </div>
     </div>
-    <TermScreen v-if="terminal" :data="output" :fill="fill" />
-    <template v-else>
-      <div v-if="result.clipped" class="term-foot">{{ t('common.clippedHead') }}</div>
-      <pre
-        v-if="result.body"
-        v-follow="running"
-        class="term-out"
-        :class="{ 'text-danger': failed && result.code === null }"
-        >{{ result.body }}</pre>
-      <div v-else-if="!running" class="term-foot">{{ t('common.noOutput') }}</div>
-      <div v-if="!running && result.code" class="term-foot term-exit">
-        {{ t('tools.result.exit', { code: result.code }) }}
-      </div>
-    </template>
+    <div v-if="result.clipped" class="term-foot">{{ t('common.clippedHead') }}</div>
+    <pre
+      v-if="result.body"
+      v-follow="running"
+      class="term-out"
+      :class="{ 'text-danger': failed && result.code === null }"
+      >{{ result.body }}</pre>
+    <div v-else-if="!running" class="term-foot">{{ t('common.noOutput') }}</div>
+    <div v-if="!running && result.code" class="term-foot term-exit">
+      {{ t('tools.result.exit', { code: result.code }) }}
+    </div>
   </div>
 </template>
 
@@ -135,9 +129,6 @@ const result = computed(() => {
 
 /* In the task panel: under its header, with the panel's margins. */
 .term.fill {
-  display: flex;
-  min-height: 100%;
-  flex-direction: column;
   border-top: 0;
 }
 
