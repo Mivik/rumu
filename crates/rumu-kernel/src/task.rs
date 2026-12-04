@@ -1139,7 +1139,7 @@ fn completion_text(info: &TaskInfo, content: &Content, by: Option<CancelSource>)
 /// A silence reminder: how long the task has been quiet, then its last lines.
 fn silence_text(entry: &TaskEntry, silence: Duration) -> String {
     let secs = silence.as_secs();
-    let quiet = if secs >= 60 && secs % 60 == 0 {
+    let quiet = if secs >= 60 && secs.is_multiple_of(60) {
         format!("{} minutes", secs / 60)
     } else {
         format!("{}s", silence.as_secs_f64())
