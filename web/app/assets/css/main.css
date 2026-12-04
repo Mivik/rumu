@@ -777,13 +777,18 @@
    * lives at the sheet's right edge, outside the column: where the column
    * reaches it (a narrow sheet), the right padding grows to --tl-rail-clear
    * so content never runs under the rail; on a wide sheet the space beside
-   * the centered column already clears it. (The column is capped at
-   * --col-max inside .tl-scroll, the inline-size container 100cqw measures.) */
+   * the centered column already clears it. The padding sits outside
+   * --col-max, so the text spans the composer's width and lines up with its
+   * edges. (100cqw measures .tl-scroll, the inline-size container.) */
   .tl-col {
     --tl-pad: 16px;
     --tl-rail-clear: 30px;
+    max-width: calc(var(--col-max) + 2 * var(--tl-pad));
     padding-left: var(--tl-pad);
-    padding-right: max(var(--tl-pad), calc(var(--tl-rail-clear) - max(0px, (100cqw - var(--col-max)) / 2)));
+    padding-right: max(
+      var(--tl-pad),
+      calc(var(--tl-rail-clear) - max(0px, (100cqw - var(--col-max)) / 2 - var(--tl-pad)))
+    );
   }
 
   @media (min-width: 40rem) {

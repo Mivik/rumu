@@ -776,7 +776,7 @@ function jumpTo(i: number, smooth = true): void {
       <div
         :key="`${state.sessionId ?? ''}:${view.branch.value ?? ''}`"
         ref="innerEl"
-        class="tl-col relative mx-auto flex max-w-[var(--col-max)] flex-col gap-5"
+        class="tl-col relative mx-auto flex flex-col gap-5"
         :class="openedAtPlace ? 'enter-fade' : 'view-in'"
       >
         <template v-if="timeline.length">
