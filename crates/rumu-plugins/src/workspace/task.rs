@@ -14,8 +14,8 @@
 
 use async_trait::async_trait;
 use rumu_core::{
-    Cx, OUTPUT_LIMIT, RUMU_WORKSPACE, TaskId, TaskInfo, TaskKind, Timestamp, ToolError, ToolOutput,
-    now,
+    Cx, OUTPUT_LIMIT, RUMU_WORKSPACE, TaskId, TaskInfo, TaskKind, TermCleaner, TermProgress,
+    TermProgressState, Timestamp, ToolError, ToolOutput, now,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -55,9 +55,10 @@ impl Node for Tasks {
     fn doc(&self, _at: &At<'_>) -> &'static str {
         "This session's background tasks (`background: true` calls), oldest first, including \
          ones an earlier run of rumu left behind (a task that was still running then is \
-         `lost`). One line each: address, status, how long it ran, what it runs; a sub-agent's \
-         own tasks are indented under it. `read @rumu:/tasks/<id>` summarizes one (for a \
-         sub-agent: what it is doing now); its `output` is the whole buffer."
+         `lost`). One line each: address, status, how long it ran, what it runs, and its \
+         progress while a command reports one; a sub-agent's own tasks are indented under it. \
+         `read @rumu:/tasks/<id>` summarizes one (for a sub-agent: what it is doing now); its \
+         `output` is the whole buffer."
     }
 
     async fn list(&self, at: &At<'_>) -> Out {
@@ -109,15 +110,41 @@ fn nested_lines(tasks: &[TaskInfo], t: &TaskInfo, depth: usize, out: &mut Vec<St
     }
 }
 
+/// The task's live terminal progress (`term.progress`), while it runs.
+fn progress_text(t: &TaskInfo) -> Option<String> {
+    if !t.status.is_running() {
+        return None;
+    }
+    let p: TermProgress = t.data.as_ref()?.decode()?;
+    let pct = p.percent.map(|n| format!("{n}%"));
+    Some(match p.state {
+        TermProgressState::None => return None,
+        TermProgressState::Normal => pct?,
+        TermProgressState::Indeterminate => "busy (no percentage)".to_owned(),
+        TermProgressState::Error => match pct {
+            Some(pct) => format!("{pct} (reported an error)"),
+            None => "reported an error".to_owned(),
+        },
+        TermProgressState::Warning => match pct {
+            Some(pct) => format!("{pct} (reported a warning)"),
+            None => "reported a warning".to_owned(),
+        },
+    })
+}
+
 /// One task as a list line: address, status, how long it ran, what it runs.
 fn task_line(t: &TaskInfo, now: Timestamp) -> String {
-    format!(
+    let mut line = format!(
         "{WS}:/tasks/{}  {:<9} {:>6}  {}",
         t.id,
         t.status.label(),
         ran_for(t, now).unwrap_or_default(),
         t.what()
-    )
+    );
+    if let Some(p) = progress_text(t) {
+        line.push_str(&format!("  · {p}"));
+    }
+    line
 }
 
 /// How long `t` ran (so far, while it runs); `None` for a lost task,
@@ -248,6 +275,9 @@ fn header(info: &TaskInfo, now: Timestamp) -> String {
         format!("what: {}", info.what()),
         format!("started: {}", iso_local(info.started_at)),
     ];
+    if let Some(progress) = progress_text(info) {
+        lines.insert(2, format!("progress: {progress}"));
+    }
     if let Some(ended) = info.ended_at {
         lines.push(format!("ended: {}", iso_local(ended)));
     }
@@ -287,6 +317,7 @@ fn summary(cx: &Cx, info: &TaskInfo, output: &str) -> Result<String, ToolError> 
     let now = now();
     let mut text = header(info, now);
     let path = format!("{WS}:/tasks/{}/output", info.id);
+    let output = TermCleaner::clean(output);
     let lines: Vec<&str> = output.lines().collect();
     if let Some(child) = sub_agent(info) {
         let tasks = cx.history().tasks(&info.session)?;
@@ -337,6 +368,7 @@ fn summary(cx: &Cx, info: &TaskInfo, output: &str) -> Result<String, ToolError> 
 /// result once the task ended. Watch events number their lines in it, so
 /// `offset` / `limit` land on the same lines.
 pub(super) fn output_view(info: &TaskInfo, output: &str) -> String {
+    let output = TermCleaner::clean(output);
     let mut text = if output.is_empty() {
         "(no output yet)".to_owned()
     } else {

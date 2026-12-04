@@ -3846,6 +3846,7 @@ dependencies = [
  "image",
  "jiff 1.0.0",
  "matchit",
+ "nix",
  "process-wrap",
  "regex",
  "rmcp",

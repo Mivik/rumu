@@ -409,8 +409,11 @@ impl Kernel {
             follow(&id)
         );
         if !so_far.is_empty() {
-            text.push_str("\noutput so far:\n");
-            text.push_str(&last_chars(&so_far, MOVED_OUTPUT_CHARS));
+            let clean = rumu_core::TermCleaner::clean(&so_far);
+            if !clean.is_empty() {
+                text.push_str("\noutput so far:\n");
+                text.push_str(&last_chars(&clean, MOVED_OUTPUT_CHARS));
+            }
         }
         Some(ToolOutput::ok(text))
     }

@@ -3743,6 +3743,52 @@ async fn bash_streams_progress_chunks() {
     assert!(chunks.contains("two"), "chunks: {chunks:?}");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_streams_term_progress_and_cleans_model_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugin, host, cx, _home) = setup(dir.path(), false);
+    let out = plugin
+        .call_tool(
+            "bash",
+            json!({ "command": "printf '\\033[31mred\\033[0m\\n\\033]9;4;1;40\\007'" }),
+            &cx,
+        )
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{}", out.content.text);
+    assert_eq!(out.content.text, "exit code: 0\nred\n");
+
+    let events = host.progress.lock().unwrap();
+    let raw_append: String = events
+        .iter()
+        .filter_map(|(_, _, p)| match p {
+            rumu_core::Progress::Append(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        raw_append.contains("\x1b[31mred\x1b[0m"),
+        "append should stay raw: {raw_append:?}"
+    );
+    assert!(
+        raw_append.contains("\x1b]9;4;1;40\x07"),
+        "append should keep OSC: {raw_append:?}"
+    );
+
+    let has_progress = events.iter().any(|(_, _, p)| match p {
+        rumu_core::Progress::Data(tagged) if tagged.tag == "term.progress" => {
+            tagged.decode::<rumu_core::TermProgress>()
+                == Some(rumu_core::TermProgress {
+                    state: rumu_core::TermProgressState::Normal,
+                    percent: Some(40),
+                })
+        }
+        _ => false,
+    });
+    assert!(has_progress, "expected term.progress 40% in {events:?}");
+}
+
 /// `tail` keeps the last lines for the model, but streams all of them and
 /// keeps the command's own exit code.
 #[tokio::test]
@@ -3947,6 +3993,102 @@ async fn task_read_renders_status_and_output() {
         ),
         "{}",
         listed.content.text
+    );
+}
+
+#[tokio::test]
+async fn task_read_shows_live_progress() {
+    use rumu_core::{
+        Tagged, TaskId, TaskInfo, TaskKind, TaskStatus, TermProgress, TermProgressState,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let plugin = deck_plugin(home.path());
+    let host = FakeRuntime::arc();
+    let cx = host.cx();
+    let base = TaskInfo {
+        id: TaskId::from("t1"),
+        session: cx.session.clone(),
+        branch: cx.branch.clone(),
+        call_id: "c1".into(),
+        kind: TaskKind::Tool {
+            name: "bash".into(),
+            args_summary: "cargo build".into(),
+        },
+        summary: "cargo build".into(),
+        status: TaskStatus::Running,
+        started_at: 1,
+        ended_at: None,
+        truncated: false,
+        is_error: false,
+        result: None,
+        data: Some(Tagged::new(&TermProgress {
+            state: TermProgressState::Normal,
+            percent: Some(42),
+        })),
+    };
+    host.tasks
+        .lock()
+        .unwrap()
+        .push((base.clone(), String::new()));
+
+    let out = plugin
+        .call_tool("read", json!({ "path": "@rumu:/tasks/t1" }), &cx)
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{}", out.content.text);
+    assert!(
+        out.content.text.contains("\nstatus: running for "),
+        "{}",
+        out.content.text
+    );
+    assert_eq!(out.content.text.lines().nth(2), Some("progress: 42%"));
+
+    let listing = plugin
+        .call_tool("list", json!({ "path": "@rumu:/tasks" }), &cx)
+        .await
+        .unwrap();
+    assert!(!listing.is_error, "{}", listing.content.text);
+    assert!(
+        entries(&listing.content.text)
+            .lines()
+            .any(|l| l.starts_with("@rumu:/tasks/t1  running") && l.ends_with("  · 42%")),
+        "{}",
+        listing.content.text
+    );
+
+    // Finished tasks never show a stale progress line.
+    {
+        let mut tasks = host.tasks.lock().unwrap();
+        tasks[0].0.status = TaskStatus::Done;
+        tasks[0].0.ended_at = Some(2);
+    }
+    let done = plugin
+        .call_tool("read", json!({ "path": "@rumu:/tasks/t1" }), &cx)
+        .await
+        .unwrap();
+    assert!(
+        !done.content.text.contains("progress:"),
+        "{}",
+        done.content.text
+    );
+
+    // Indeterminate and warning/error states while running.
+    {
+        let mut tasks = host.tasks.lock().unwrap();
+        tasks[0].0.status = TaskStatus::Running;
+        tasks[0].0.ended_at = None;
+        tasks[0].0.data = Some(Tagged::new(&TermProgress {
+            state: TermProgressState::Indeterminate,
+            percent: None,
+        }));
+    }
+    let busy = plugin
+        .call_tool("read", json!({ "path": "@rumu:/tasks/t1" }), &cx)
+        .await
+        .unwrap();
+    assert_eq!(
+        busy.content.text.lines().nth(2),
+        Some("progress: busy (no percentage)")
     );
 }
 

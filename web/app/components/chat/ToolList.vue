@@ -13,6 +13,7 @@ import { computed } from 'vue'
 import { t } from '../../i18n'
 import type { ToolRowInfo } from '../../lib/store'
 import { clipLive, openAgentView, state, taskOutput, useTaskWatch } from '../../lib/store'
+import { plainTerm } from '../../lib/term'
 import type { Attachment } from '../../lib/types'
 import type { ToolRowView } from '../../lib/toolrows'
 import {
@@ -112,7 +113,7 @@ function bashOf(v: ToolRowView): {
   const own = { command: callArg(v, 'command'), args: bashExtraArgs(argsOf(v.row.call)) }
   const task = v.taskId ? state.tasks[v.taskId] : undefined
   if (!task) return { ...own, output: v.output, failed: v.status !== 'ok', running: false }
-  const live = taskOutput(task.id)
+  const live = plainTerm(taskOutput(task.id))
   const running = task.status === 'running'
   return { ...own, output: running ? live : (task.result?.text ?? live), failed: task.is_error, running }
 }
@@ -292,7 +293,7 @@ function statusClass(v: ToolRowView): string {
               <Icon name="running" :size="12" />{{ taskStatusWord('running') }}
             </span>
           </div>
-          <pre class="code">{{ clipLive(taskOutput(v.taskId)).text || t('common.noOutput') }}</pre>
+          <pre class="code">{{ clipLive(plainTerm(taskOutput(v.taskId))).text || t('common.noOutput') }}</pre>
         </div>
         <CodeCalls v-if="v.name === 'code' && v.row.call" :invokes="v.row.invokes" />
       </div>

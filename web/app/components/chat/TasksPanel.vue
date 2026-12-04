@@ -15,9 +15,11 @@ import {
   useBranchView,
 } from '../../lib/store'
 import { taskCommand, taskElapsed, taskLabel } from '../../lib/tasks'
+import { termProgressOf } from '../../lib/term'
 import { toolIcon } from '../../lib/toolIcon'
 import type { TaskInfo } from '../../lib/types'
 import Icon from '../ui/Icon.vue'
+import TermProgressBar from './TermProgressBar.vue'
 
 /** Recompute elapsed times once a second. */
 const now = ref(Date.now())
@@ -181,6 +183,7 @@ function isOpen(tk: TaskInfo): boolean {
                         class="dot-live dot-run size-1.5 flex-none rounded-full bg-pine transition-opacity duration-300"
                         :class="{ 'opacity-0': folds }"
                       />
+                      <TermProgressBar v-if="termProgressOf(tk.data)" :progress="termProgressOf(tk.data)!" />
                       <span class="flex-none font-mono text-micro text-ink-3 tabular-nums">{{
                         taskElapsed(tk, now)
                       }}</span>

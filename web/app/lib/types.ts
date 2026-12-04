@@ -85,6 +85,8 @@ export type { LibraryCardDetail } from './generated/LibraryCardDetail'
 export type { LibraryCommit } from './generated/LibraryCommit'
 export type { LibraryVersion } from './generated/LibraryVersion'
 export type { AgentsNote } from './generated/AgentsNote'
+export type { TermProgress } from './generated/TermProgress'
+export type { TermProgressState } from './generated/TermProgressState'
 
 /** Milliseconds since the Unix epoch (rumu-core's `Timestamp` alias). */
 export type Timestamp = number
@@ -102,6 +104,9 @@ export const CATALOG_VERSION = 3
 
 export const TASK_TAG = 'task.done'
 export const TASK_VERSION = 1
+
+export const TERM_PROGRESS_TAG = 'term.progress'
+export const TERM_PROGRESS_VERSION = 1
 
 /**
  * The built-in workspace holding rumu's own data (`@rumu:/cards`,
