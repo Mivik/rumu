@@ -3,8 +3,6 @@ import type { Content } from "./Content";
 
 /**
  * One out-of-band post to a branch: effects to append, and whether the post
- * may start a turn when the branch is idle. `paced` marks a poster that
- * bounds its own rate and lifetime (a `bash` watch): a wake made only of
- * paced posts does not count toward the kernel's wake-storm guard.
+ * may start a turn when the branch is idle.
  */
-export type Post = { effects: Array<Content>, wake: boolean, paced: boolean, };
+export type Post = { effects: Array<Content>, wake: boolean, };

@@ -61,9 +61,6 @@ pub const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Debounce window for wake-ups: wake posts arriving within it produce one
 /// turn. Overridable per kernel with [`Kernel::set_wake_debounce`].
 pub const WAKE_DEBOUNCE: Duration = Duration::from_millis(50);
-/// At most this many consecutive wake-started turns without a user prompt;
-/// beyond it effects are written without waking and a warning is pushed.
-pub const MAX_WAKE_TURNS: u32 = 8;
 /// How many times a model call may be replayed after a transient failure.
 /// Not overridable: the capped backoff bounds the total delay, so a longer
 /// budget costs little but a shorter one would give up on a slow provider.
@@ -127,9 +124,6 @@ pub(crate) struct WakePending {
     pub active: bool,
     pub sources: Vec<String>,
     pub user: bool,
-    /// Some queued item counts toward the storm guard: anything but a paced
-    /// post (see [`Post::paced`]).
-    pub counted: bool,
 }
 
 /// One queued out-of-band post, drained in order by the kernel worker.
@@ -183,8 +177,6 @@ pub(crate) struct Inner {
     pub queue: HashMap<BranchId, Vec<Queued>>,
     /// Wake items queued but not yet seen by an LLM call.
     pub wake_pending: HashMap<BranchId, WakePending>,
-    /// Consecutive wake-started turns without a user prompt.
-    pub storm: HashMap<BranchId, u32>,
     /// Next internal call sequence number per enclosing model call id
     /// (`"{parent_call}.{seq}"`, cleaned up when the outer call ends).
     pub inner_seq: HashMap<String, u32>,
@@ -228,7 +220,6 @@ impl Default for Inner {
             compacting: HashMap::new(),
             queue: HashMap::new(),
             wake_pending: HashMap::new(),
-            storm: HashMap::new(),
             inner_seq: HashMap::new(),
             inner_scope: HashMap::new(),
             hook_timeout: HOOK_TIMEOUT,
@@ -798,7 +789,6 @@ impl Kernel {
                 }
                 inner.queue.remove(&b.id);
                 inner.wake_pending.remove(&b.id);
-                inner.storm.remove(&b.id);
             }
             // Tasks are runtime-only; dropping their rows means an in-flight
             // task reports nowhere when it ends (no completion note, no push).
@@ -1136,7 +1126,7 @@ impl Kernel {
                     prompt,
                 });
                 if let Some((source, user)) = wake {
-                    Self::mark_wake_locked(&mut inner, branch, Some(source), user, true);
+                    Self::mark_wake_locked(&mut inner, branch, Some(source), user);
                 }
                 return Ok(id);
             }
@@ -1179,19 +1169,11 @@ impl Kernel {
     }
 
     /// Record a pending wake for `branch`; the caller must hold `inner`.
-    /// Marking is idempotent (sources deduplicate, `user` and `counted`
-    /// accumulate).
-    fn mark_wake_locked(
-        inner: &mut Inner,
-        branch: &BranchId,
-        source: Option<&str>,
-        user: bool,
-        counted: bool,
-    ) {
+    /// Marking is idempotent (sources deduplicate, `user` accumulates).
+    fn mark_wake_locked(inner: &mut Inner, branch: &BranchId, source: Option<&str>, user: bool) {
         let pending = inner.wake_pending.entry(branch.clone()).or_default();
         pending.active = true;
         pending.user |= user;
-        pending.counted |= counted;
         if let Some(source) = source
             && !pending.sources.iter().any(|s| s == source)
         {
@@ -1201,21 +1183,14 @@ impl Kernel {
 
     /// Mark a pending wake on `branch` and (re)start the debounce timer: the
     /// single wake entry point. Multiple requests inside the window collapse
-    /// into one turn. `counted`: the item counts toward the storm guard.
+    /// into one turn.
     pub(crate) fn request_wake(
         self: &Arc<Self>,
         branch: &BranchId,
         source: Option<&str>,
         user: bool,
-        counted: bool,
     ) {
-        Self::mark_wake_locked(
-            &mut self.inner.lock().unwrap(),
-            branch,
-            source,
-            user,
-            counted,
-        );
+        Self::mark_wake_locked(&mut self.inner.lock().unwrap(), branch, source, user);
         self.schedule_wake(branch);
     }
 
@@ -1227,7 +1202,6 @@ impl Kernel {
         if let Some(pending) = self.inner.lock().unwrap().wake_pending.get_mut(branch) {
             pending.active = false;
             pending.user = false;
-            pending.counted = false;
             pending.sources.clear();
         }
     }
@@ -1246,12 +1220,9 @@ impl Kernel {
         });
     }
 
-    /// Start a turn for a queued wake item when the branch is idle, unless
-    /// the storm guard trips (then write the content and warn). A wake made
-    /// only of paced posts neither counts nor trips: its poster bounds its
-    /// own rate and lifetime.
+    /// Start a turn for a queued wake item when the branch is idle.
     async fn wake_if_idle(self: &Arc<Self>, branch: &BranchId) -> Result<()> {
-        let (token, user, sources, exceeded) = {
+        let (token, user, sources) = {
             let mut inner = self.inner.lock().unwrap();
             if inner.running.contains_key(branch) {
                 return Ok(());
@@ -1263,32 +1234,9 @@ impl Kernel {
                 return Ok(());
             }
             let pending = inner.wake_pending.remove(branch).unwrap_or_default();
-            let count = inner.storm.get(branch).copied().unwrap_or(0);
-            if pending.counted && count >= MAX_WAKE_TURNS {
-                (None, pending.user, pending.sources, true)
-            } else {
-                if pending.counted {
-                    inner.storm.insert(branch.clone(), count + 1);
-                }
-                let token = CancellationToken::new();
-                inner.running.insert(branch.clone(), token.clone());
-                (Some(token), pending.user, pending.sources, false)
-            }
-        };
-
-        if exceeded {
-            // Storm guard: content is still written, only the turn is skipped.
-            self.signal_tasks();
-            self.flush_queue(branch).await?;
-            self.warn(format!(
-                "wake storm on branch {branch}: {MAX_WAKE_TURNS} consecutive wake turns without \
-                 a user prompt; writing without waking"
-            ));
-            return Ok(());
-        }
-        // `token` is only None on the storm path above.
-        let Some(token) = token else {
-            return Ok(());
+            let token = CancellationToken::new();
+            inner.running.insert(branch.clone(), token.clone());
+            (token, pending.user, pending.sources)
         };
 
         self.refresh_status_of(branch, false);
@@ -1401,8 +1349,7 @@ impl Kernel {
         // session lists see the new activity.
         self.refresh_status_of(branch, true);
         if pending {
-            // Re-arm only: the queued items already decided `counted`.
-            self.request_wake(branch, None, false, false);
+            self.request_wake(branch, None, false);
         }
     }
 
@@ -1583,7 +1530,7 @@ impl Kernel {
         };
         self.deliver(parent, NodeId::new(), note, Some((SYSTEM_SOURCE, false)))
             .await?;
-        self.request_wake(parent, Some(SYSTEM_SOURCE), false, true);
+        self.request_wake(parent, Some(SYSTEM_SOURCE), false);
         Ok(())
     }
 
@@ -1694,7 +1641,7 @@ impl Kernel {
                 .unwrap_or_default();
         self.deliver_effects(&req.branch, &source, effects).await?;
         if wake {
-            self.request_wake(&req.branch, Some(&source), false, !req.post.paced);
+            self.request_wake(&req.branch, Some(&source), false);
         }
         Ok(())
     }

@@ -413,7 +413,6 @@ impl Kernel {
             post: Post {
                 effects: vec![Content::text(note)],
                 wake: true,
-                paced: false,
             },
             ack: None,
         };
@@ -911,11 +910,7 @@ impl Kernel {
             let request = PostRequest {
                 branch: info.branch.clone(),
                 source,
-                post: Post {
-                    effects,
-                    wake,
-                    paced: false,
-                },
+                post: Post { effects, wake },
                 ack: Some(ack_tx),
             };
             if self.post_tx.send(request).is_err() {

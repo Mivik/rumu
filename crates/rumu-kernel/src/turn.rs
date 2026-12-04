@@ -101,7 +101,6 @@ impl Kernel {
         self.store
             .get_branch(branch)?
             .ok_or_else(|| Error::BranchNotFound(branch.clone()))?;
-        self.reset_storm(branch);
         let token = {
             let mut inner = self.inner.lock().unwrap();
             if inner.running.contains_key(branch) {
@@ -123,10 +122,7 @@ impl Kernel {
     }
 
     /// `branch.send`: a message from another agent to `branch` — into its
-    /// running turn, or starting one. The same path as a steering prompt,
-    /// but it counts toward the storm guard and never resets it, so agents
-    /// messaging each other back and forth stop at the guard; only the user's
-    /// own prompt starts the count over.
+    /// running turn, or starting one. The same path as a steering prompt.
     pub async fn send(self: &Arc<Self>, branch: &BranchId, content: Content) -> Result<()> {
         self.store
             .get_branch(branch)?
@@ -179,7 +175,7 @@ impl Kernel {
         .await?;
         // If the turn ended between the check and the delivery, the debounced
         // wake path starts a new turn; while busy it is a no-op.
-        self.request_wake(branch, Some(SYSTEM_SOURCE), true, true);
+        self.request_wake(branch, Some(SYSTEM_SOURCE), true);
         Ok(())
     }
 
@@ -210,10 +206,6 @@ impl Kernel {
             pending.user = user;
         }
         Ok(content)
-    }
-
-    fn reset_storm(&self, branch: &BranchId) {
-        self.inner.lock().unwrap().storm.remove(branch);
     }
 
     /// `branch.regenerate` WS method: move the session's main line onto the
@@ -266,7 +258,6 @@ impl Kernel {
         if self.inner.lock().unwrap().running.contains_key(branch) {
             return Err(Error::TurnBusy);
         }
-        self.reset_storm(branch);
         let mut recorded_failure = false;
         let owes = self
             .path_nodes(branch)?

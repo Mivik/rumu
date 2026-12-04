@@ -529,9 +529,7 @@ pub struct HistoryHits {
 }
 
 /// One out-of-band post to a branch: effects to append, and whether the post
-/// may start a turn when the branch is idle. `paced` marks a poster that
-/// bounds its own rate and lifetime (a `bash` watch): a wake made only of
-/// paced posts does not count toward the kernel's wake-storm guard.
+/// may start a turn when the branch is idle.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
 pub struct Post {
@@ -539,8 +537,6 @@ pub struct Post {
     pub effects: Vec<Effect>,
     #[serde(default)]
     pub wake: bool,
-    #[serde(default)]
-    pub paced: bool,
 }
 
 /// The kernel's out-of-band delivery channel, one per plugin.
@@ -810,8 +806,8 @@ impl Cx {
     }
 
     /// Message the agent on the branch `target` (of any session): into its
-    /// running turn, or starting one. It counts toward that branch's wake
-    /// storm guard. Who may message whom is the caller's to check.
+    /// running turn, or starting one. Who may message whom is the caller's
+    /// to check.
     pub async fn send(&self, target: &BranchId, content: Content) -> Result<()> {
         self.runtime.send(target, content).await
     }

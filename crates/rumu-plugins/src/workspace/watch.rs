@@ -586,7 +586,6 @@ impl Watch {
         let post = Post {
             effects: vec![note],
             wake: true,
-            paced: true,
         };
         if let Err(e) = self.inbox.post(&cx.branch, post) {
             warn!(task = %self.task, error = %e, "watch event post failed");
@@ -612,7 +611,6 @@ impl Watch {
         let post = Post {
             effects: vec![note],
             wake: true,
-            paced: true,
         };
         if let Err(e) = self.inbox.post(&cx.branch, post) {
             warn!(task = %self.task, error = %e, "watch silence post failed");
@@ -828,13 +826,13 @@ mod tests {
         setup_with(root, kind, timing())
     }
 
-    /// The posted notes' texts; every post is paced and wakes.
+    /// The posted notes' texts; every post wakes.
     fn texts(inbox: &FakeInbox) -> Vec<String> {
         inbox
             .posts()
             .into_iter()
             .map(|(_, post)| {
-                assert!(post.wake && post.paced);
+                assert!(post.wake);
                 post.effects[0].text.clone()
             })
             .collect()
