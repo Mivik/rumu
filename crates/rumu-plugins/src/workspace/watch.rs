@@ -1,5 +1,5 @@
 //! `bash` watch mode: a background bash whose new output lines reach its
-//! owner branch while it runs, for a bounded lifetime. Lines are scanned as
+//! owner branch while it runs, until its `timeout` if it has one. Lines are scanned as
 //! they arrive (`match` picks the event lines, `until` ends the watch),
 //! batched (a quiet gap or a longest wait) and posted through the plugin's
 //! inbox as notes, under a token-bucket rate limit that defers batches
@@ -42,8 +42,7 @@ pub(super) struct WatchArgs {
     silence: Option<u64>,
 }
 
-/// A watch's lifetime (`bash`'s `timeout` in watch mode), in seconds.
-pub(super) const LIFETIME_DEFAULT: u64 = 1800;
+/// The longest lifetime (`bash`'s `timeout` in watch mode), in seconds.
 pub(super) const LIFETIME_MAX: u64 = 86_400;
 
 /// Posts the rate limit lets through in a burst.
@@ -259,7 +258,8 @@ pub(super) struct Watch {
     timing: WatchTiming,
     filter: Option<Regex>,
     until: Option<Regex>,
-    lifetime: Duration,
+    /// Its `timeout`, if it has one.
+    lifetime: Option<Duration>,
     /// The `silence` argument, and as a duration.
     silence: Option<(u64, Duration)>,
     scan: Mutex<Scan>,
@@ -270,7 +270,8 @@ impl WorkspacePlugin {
     /// Check that this `bash` call may watch: a model's background call on a
     /// branch that is not a sub-agent (it waits for its own tasks), with the
     /// task the kernel started for it and valid patterns. `timeout` is the
-    /// watch's lifetime.
+    /// watch's lifetime. The task is marked resident: it keeps the branch
+    /// from nothing.
     pub(super) fn watch_for(
         &self,
         cx: &Cx,
@@ -318,7 +319,8 @@ impl WorkspacePlugin {
             .find(|t| t.call_id == call.id && t.branch == cx.branch)
             .map(|t| t.id)
             .ok_or_else(|| ToolError::model("`watch`: no task runs this call"))?;
-        let lifetime = timeout.unwrap_or(LIFETIME_DEFAULT).clamp(1, LIFETIME_MAX);
+        cx.set_resident(&task, true)
+            .map_err(|e| ToolError::model(format!("`watch`: {e}")))?;
         Ok(Watch {
             task,
             label: description
@@ -329,7 +331,7 @@ impl WorkspacePlugin {
             timing: self.watch_timing,
             filter,
             until,
-            lifetime: Duration::from_secs(lifetime),
+            lifetime: timeout.map(|t| Duration::from_secs(t.clamp(1, LIFETIME_MAX))),
             silence,
             scan: Mutex::default(),
             notify: Notify::new(),
@@ -410,7 +412,12 @@ impl Watch {
     pub(super) async fn run<T>(&self, exec: impl Future<Output = T>, cx: &Cx) -> Result<T, String> {
         tokio::pin!(exec);
         let start = Instant::now();
-        let expiry = tokio::time::sleep_until(start + self.lifetime);
+        let expiry = async {
+            match self.lifetime {
+                Some(d) => tokio::time::sleep_until(start + d).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::pin!(expiry);
         let mut bucket = Bucket::new(start);
         let mut posted = 0;
@@ -630,7 +637,7 @@ impl Watch {
                 let mut text = format!(
                     "watch expired after {}s, and the command was killed; {posted} events \
                      delivered. Start it again if you still need it.",
-                    self.lifetime.as_secs()
+                    self.lifetime.unwrap_or_default().as_secs()
                 );
                 if posted == 0 && pending.is_none() {
                     text.push_str(match self.filter {
@@ -983,6 +990,24 @@ mod tests {
              again if you still need it. No line matched: if that is unexpected, loosen `match`."
         );
         assert!(inbox.posts().is_empty());
+    }
+
+    /// A background `bash` without `watch` is killed at its `timeout`, and
+    /// its result says so with its last lines.
+    #[tokio::test]
+    async fn background_bash_is_killed_at_its_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let (plugin, _host, _inbox, cx, _home) = setup(dir.path(), BranchKind::Main);
+        let args = json!({ "command": "echo one; echo two; sleep 30", "timeout": 1 });
+        let started = std::time::Instant::now();
+        let out = plugin.call_tool("bash", args, &cx).await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(out.is_error);
+        assert_eq!(
+            out.content.text,
+            "killed at its timeout: still running after 1s, so the command and its whole \
+             process tree were killed; its last output:\none\ntwo\n"
+        );
     }
 
     /// Output beyond the rate limit is deferred into later batches, not lost;

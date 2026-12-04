@@ -46,6 +46,10 @@ pub enum Error {
     #[error("task `{id}` is not owned by this branch or its sub-agents")]
     TaskNotOwned { id: TaskId },
 
+    /// The task has already ended.
+    #[error("task `{id}` has already ended")]
+    TaskEnded { id: TaskId },
+
     /// The parent branch has no assistant node containing the agent call.
     #[error("agent: no assistant node containing call `{call_id}` on branch {branch}")]
     AgentCallNotFound { call_id: String, branch: BranchId },

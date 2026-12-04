@@ -3943,9 +3943,9 @@ async fn task_read_renders_status_and_output() {
         listed.content.text.ends_with(
             "\n\nfiles:\n  output — its whole buffered output (then its result); page with \
              `offset`/`limit`\n\nactions:\n  task.kill() — cancel it (a command's whole process \
-             tree) and report how it ended\n  task.wait(status?: string) — block until it ends, when \
-             you cannot go on without it; its note follows right after. A message from the user \
-             ends the wait"
+             tree) and report how it ended\n  task.detach() — stop waiting for it: a service left \
+             running no longer keeps the session waiting or reminds you of its silence\n  \
+             task.attach() — wait for it again, as for any task (a `watch` whose result you need)"
         ),
         "{}",
         listed.content.text
@@ -4079,6 +4079,13 @@ async fn invoke_runs_declared_actions_and_explains_the_rest() {
         .unwrap();
     assert!(!out.is_error, "{}", out.content.text);
     assert_eq!(out.content.text, "task t1: cancelled");
+    let out = invoke(json!({ "action": "task.detach", "path": "@rumu:/tasks/t1" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        out.content.text,
+        "task t1 detached: it runs on without keeping the session waiting"
+    );
 
     let refused = |out: ToolOutput, wants: &str| {
         assert!(
@@ -4116,11 +4123,12 @@ async fn invoke_runs_declared_actions_and_explains_the_rest() {
         invoke(json!({ "action": "task.pause", "path": "@rumu:/tasks/t1" }))
             .await
             .unwrap(),
-        "no action `task.pause`; `@rumu:/tasks/t1` has `task.kill`, `task.wait`; rumu's actions: \
-         `deck.mount` on `@rumu:/decks/<name>`, `deck.unmount` on `@rumu:/decks/<name>`, \
-         `session.create` on `@rumu:/sessions`, `session.wait` on `@rumu:/sessions/<sid>`, \
-         `branch.send` on `@rumu:/sessions/<sid>/branches/<bid>`, `task.kill` on `@rumu:/tasks/<id>`, \
-         `task.wait` on `@rumu:/tasks/<id>`",
+        "no action `task.pause`; `@rumu:/tasks/t1` has `task.kill`, `task.detach`, \
+         `task.attach`; rumu's actions: `deck.mount` on `@rumu:/decks/<name>`, `deck.unmount` \
+         on `@rumu:/decks/<name>`, `session.create` on `@rumu:/sessions`, `session.wait` on \
+         `@rumu:/sessions/<sid>`, `branch.send` on `@rumu:/sessions/<sid>/branches/<bid>`, \
+         `task.kill` on `@rumu:/tasks/<id>`, `task.detach` on `@rumu:/tasks/<id>`, \
+         `task.attach` on `@rumu:/tasks/<id>`",
     );
     // Arguments the action does not take come back with its schema.
     refused(

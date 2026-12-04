@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use rumu_core::{
-    Branch, BranchId, BranchKind, Node, NodeBody, NodeId, SessionId, TaskId, TaskKind, Timestamp,
+    Branch, BranchId, BranchKind, Node, NodeBody, NodeId, SessionId, TaskId, Timestamp,
 };
 
 use crate::{Inner, Kernel, Result};
@@ -21,7 +21,8 @@ pub(crate) enum WakerKind {
     /// A background task still runs, or its completion is not posted yet.
     Task {
         id: TaskId,
-        agent: bool,
+        /// Resident (`Cx::set_resident`): it keeps no branch busy.
+        resident: bool,
         call_id: String,
         started_at: Timestamp,
         /// `bash: pnpm dev`, `agent: …`.
@@ -118,7 +119,7 @@ impl Kernel {
                     branch: e.info.branch.clone(),
                     kind: WakerKind::Task {
                         id: e.info.id.clone(),
-                        agent: matches!(e.info.kind, TaskKind::Agent { .. }),
+                        resident: !e.holds(),
                         call_id: e.info.call_id.clone(),
                         started_at: e.info.started_at,
                         label: e.info.label(),

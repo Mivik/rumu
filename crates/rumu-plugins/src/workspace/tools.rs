@@ -65,6 +65,24 @@ impl Structured for BashResult {
     const V: u32 = 1;
 }
 
+/// Lines of output a `bash` killed at its `timeout` reports (unless `tail`
+/// says otherwise), and the bytes kept for them.
+const KILLED_TAIL_LINES: usize = 20;
+const KILLED_TAIL_BYTES: usize = 8 * 1024;
+
+/// Drop the front of `text` down to its last `limit` bytes, on a char
+/// boundary.
+fn keep_tail(text: &mut String, limit: usize) {
+    if text.len() <= limit {
+        return;
+    }
+    let mut cut = text.len() - limit;
+    while !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    text.drain(..cut);
+}
+
 /// Keep the last `n` lines of `text` (all of it with no `n`), behind a
 /// marker counting the dropped ones. A trailing newline ends the last line
 /// rather than starting an empty one.
@@ -219,9 +237,9 @@ struct BashArgs {
     description: Option<String>,
     /// workspace name; default: the branch default
     workspace: Option<String>,
-    /// seconds, default 60, max 600: a call still running then moves to the
-    /// background (in `code`: is stopped); with `watch`: its lifetime,
-    /// default 1800, max 86400
+    /// seconds: a foreground call still running then moves to the background
+    /// (default 60, max 600; in `code`: is stopped); a background call or a
+    /// `watch` is killed then, only when given (max 86400)
     timeout: Option<u64>,
     /// return only the last N lines of output; the user still sees all of it
     /// live, and the exit code stays the command's (unlike `| tail`)
@@ -332,7 +350,8 @@ path holds, then its `files:` and `actions:`."
                 description: "Run a command with `bash -c` in a workspace's root \
 directory (`workspace` argument; default = the default workspace). Returns combined \
 stdout+stderr (truncated to ~20k chars) and the exit code. A call still running after \
-`timeout` (default 60s, max 600s) moves to the background. Disabled on read-only \
+`timeout` (default 60s, max 600s) moves to the background; a `background: true` call is \
+killed at its `timeout`, only when given. Disabled on read-only \
 workspaces and on the `@rumu` workspace. Give every call a \
 `description` (5-10 words, active voice): the transcript shows it as the call's summary. \
 `watch` (with `background: true`) delivers new output lines as notes that wake you, until the command exits, `until` matches, `task.kill` \
@@ -1055,19 +1074,49 @@ impl WorkspacePlugin {
         // Stream every chunk to the UI (tool.progress) / the task buffer
         // (task.progress), and to the watch. The kernel applies `timeout` to a
         // foreground call (moving it to the background); a background one
-        // without `watch` ends when the command exits, `task.kill` kills it,
-        // or its owner aborts.
+        // ends when the command exits, at its `timeout` if it has one,
+        // when `task.kill` kills it, or when its owner aborts.
+        let mut seen = String::new();
         let mut on_chunk = |chunk: &str| {
             cx.progress(Progress::Append(chunk.to_owned()));
             if let Some(watch) = &watch {
                 watch.push(chunk);
             }
+            seen.push_str(chunk);
+            keep_tail(&mut seen, KILLED_TAIL_BYTES);
         };
+        let lifetime = args
+            .timeout
+            .filter(|_| watch.is_none() && cx.call().is_some_and(|c| c.background))
+            .map(|t| std::time::Duration::from_secs(t.clamp(1, super::watch::LIFETIME_MAX)));
         let exec: std::result::Result<ExecOutput, BackendError> = if let Some(watch) = &watch {
             let exec = backend.exec(&command, &mut on_chunk);
             match watch.run(exec, cx).await {
                 Ok(exec) => exec,
                 Err(ended) => return Ok(ToolOutput::ok(ended).with_effects(effects)),
+            }
+        } else if let Some(lifetime) = lifetime {
+            // Dropping the exec at the deadline kills the whole process tree.
+            let exec = tokio::time::timeout(lifetime, backend.exec(&command, &mut on_chunk)).await;
+            match exec {
+                Ok(exec) => exec,
+                Err(_) => {
+                    let mut text = format!(
+                        "killed at its timeout: still running after {}s, so the command and its \
+                         whole process tree were killed",
+                        lifetime.as_secs()
+                    );
+                    if seen.is_empty() {
+                        text.push_str("; it printed nothing");
+                    } else {
+                        text.push_str("; its last output:\n");
+                        text.push_str(&last_lines(
+                            seen,
+                            Some(args.tail.unwrap_or(KILLED_TAIL_LINES)),
+                        ));
+                    }
+                    return Ok(ToolOutput::err(text).with_effects(effects));
+                }
             }
         } else {
             backend.exec(&command, &mut on_chunk).await

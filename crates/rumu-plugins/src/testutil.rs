@@ -448,6 +448,11 @@ impl Runtime for FakeRuntime {
         Ok(info.clone())
     }
 
+    /// Accepted for any task (resident state is the kernel's).
+    fn set_resident(&self, _branch: &BranchId, _id: &TaskId, _resident: bool) -> Result<()> {
+        Ok(())
+    }
+
     fn state(&self, _branch: &BranchId) -> Result<Arc<PathState>> {
         Ok(Arc::new(self.state.lock().unwrap().clone()))
     }

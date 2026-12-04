@@ -191,7 +191,7 @@ impl Session {
 
     /// Run one prompt: queued behind the ones before it, then sent, then
     /// waited on until the main line is idle — no turn running or about to
-    /// start, no background sub-agent left (see `Kernel::is_idle`) — and
+    /// start, no background task left but resident ones (see `Kernel::is_idle`) — and
     /// every push of that work has been translated.
     pub async fn prompt(&self, rumu: &Rumu, text: String) -> Result<Outcome, String> {
         let generation = self.cancels.load(Ordering::SeqCst);

@@ -5,9 +5,9 @@
 //!
 //! An ACP session is the main line of a rumu session. A `session/prompt`
 //! answers once that line is idle: no turn running or waiting to start, and
-//! no background sub-agent left in it. A background tool task does not hold
-//! it (it may never end); the turn its completion wakes still comes out as
-//! `session/update`s, which flow whether a prompt waits or not.
+//! no background task left in it but resident ones (`watch`, which may never
+//! end); the turns they wake still come out as `session/update`s, which flow
+//! whether a prompt waits or not.
 //!
 //! [Agent Client Protocol]: https://agentclientprotocol.com
 

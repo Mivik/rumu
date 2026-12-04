@@ -97,8 +97,8 @@ impl Runtime for KernelRuntime {
         Ok(self.0.send(target, content).await?)
     }
 
-    async fn wait_task(&self, branch: &BranchId, id: &TaskId) -> Result<Option<TaskInfo>> {
-        Ok(self.0.wait_task_from(branch, id).await?)
+    fn set_resident(&self, branch: &BranchId, id: &TaskId, resident: bool) -> Result<()> {
+        Ok(self.0.set_resident_from(branch, id, resident)?)
     }
 
     async fn kill_task(&self, branch: &BranchId, id: &TaskId) -> Result<TaskInfo> {

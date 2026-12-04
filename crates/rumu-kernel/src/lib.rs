@@ -27,7 +27,7 @@ pub use predicate::{Pred, PredicateError};
 pub use registry::Rejected;
 pub use scripted::{Script, ScriptTurn, ScriptedLlm};
 pub use state::{derive_state, merge_workspaces, mounts_changed};
-pub use task::CancelSource;
+pub use task::{CancelSource, TASK_SILENCE};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -195,6 +195,9 @@ pub(crate) struct Inner {
     pub hook_timeout: Duration,
     /// Coalescing window for wake-ups.
     pub wake_debounce: Duration,
+    /// How long a running tool task may stay quiet before its owner is
+    /// reminded of it.
+    pub task_silence: Duration,
     /// Maximum sub-agent nesting depth.
     pub agent_depth: usize,
     /// Permit gate for concurrent sub-agent loops.
@@ -230,6 +233,7 @@ impl Default for Inner {
             inner_scope: HashMap::new(),
             hook_timeout: HOOK_TIMEOUT,
             wake_debounce: WAKE_DEBOUNCE,
+            task_silence: task::TASK_SILENCE,
             agent_depth: MAX_AGENT_DEPTH,
             agent_gate: Arc::new(Semaphore::new(MAX_CONCURRENT_AGENTS)),
             tasks: HashMap::new(),
@@ -372,6 +376,12 @@ impl Kernel {
     /// Override the wake debounce window.
     pub fn set_wake_debounce(&self, d: Duration) {
         self.inner.lock().unwrap().wake_debounce = d;
+    }
+
+    /// Override how long a running tool task may go without output before
+    /// its owner is reminded (see [`TASK_SILENCE`]).
+    pub fn set_task_silence(&self, d: Duration) {
+        self.inner.lock().unwrap().task_silence = d;
     }
 
     /// Override the sub-agent nesting depth limit.
@@ -1206,8 +1216,6 @@ impl Kernel {
             user,
             counted,
         );
-        // A `task.wait` on the branch rechecks on it.
-        self.signal_tasks();
         self.schedule_wake(branch);
     }
 

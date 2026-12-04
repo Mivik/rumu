@@ -55,6 +55,24 @@ pub(crate) struct TaskEntry {
     /// ([`crate::Kernel::move_head`] with `stop`): no completion note at all,
     /// since the line it would land on never made the call.
     pub silent: bool,
+    /// A subscription or service that may never end (`Cx::set_resident`):
+    /// it keeps no branch from being idle, no sub-agent waits for it, and
+    /// its silence is nobody's concern.
+    pub resident: bool,
+    /// When its output last grew (or it started), and whether the silence
+    /// since then was reported.
+    pub heard: Instant,
+    pub reminded: bool,
+}
+
+impl TaskEntry {
+    /// Does it keep its branch busy: running (or its note not yet posted)
+    /// and not resident? A resident task that ended counts until its note
+    /// is posted, since that note wakes the branch.
+    pub(crate) fn holds(&self) -> bool {
+        let running = self.info.status.is_running();
+        (running && !self.resident) || (!running && !self.post_done)
+    }
 }
 
 /// Who cancelled a task; its completion note says so.
@@ -86,6 +104,15 @@ pub(crate) type ToolWork = Pin<Box<dyn Future<Output = rumu_core::Result<ToolOut
 const FOREGROUND_TIMEOUT: Duration = Duration::from_secs(60);
 /// The longest `timeout` a foreground call may ask for, in seconds.
 const FOREGROUND_TIMEOUT_MAX: f64 = 600.0;
+/// How long a running tool task may go without output before its owner is
+/// reminded of it (once per silence): under the usual 5-minute prompt cache
+/// lifetime, so the turn it wakes still reads the cache. Overridable per
+/// kernel with [`Kernel::set_task_silence`].
+pub const TASK_SILENCE: Duration = Duration::from_secs(240);
+/// Lines of output a silence reminder shows.
+const SILENCE_LINES: usize = 10;
+/// Characters of output a silence reminder shows at most.
+const SILENCE_CHARS: usize = 2_000;
 /// How much of a moved call's output so far its result shows.
 const MOVED_OUTPUT_CHARS: usize = 10_000;
 
@@ -334,9 +361,100 @@ impl Kernel {
                 biased;
                 _ = token.cancelled() => TaskOutcome::Cancelled(String::new()),
                 r = work => TaskOutcome::Result(r.map_err(Error::from)),
+                () = kernel.remind_silence(&id) => unreachable!("never returns"),
             };
             kernel.finish_task(&id, outcome).await;
         });
+    }
+
+    /// Remind the owner of tool task `id` once each time it goes
+    /// [`TASK_SILENCE`] without output while it runs, with its last lines:
+    /// a command that hangs (one that moved to the background too) is not
+    /// left unnoticed. Resident tasks are left alone. Never returns.
+    async fn remind_silence(self: &Arc<Self>, id: &TaskId) {
+        loop {
+            let next = {
+                let mut inner = self.inner.lock().unwrap();
+                let silence = inner.task_silence;
+                match inner.tasks.get_mut(id) {
+                    Some(entry) if !entry.resident && entry.info.status.is_running() => {
+                        let due = entry.heard + silence;
+                        if entry.reminded {
+                            // Rechecked a silence later; new output re-arms it.
+                            Some((Instant::now() + silence, None))
+                        } else if Instant::now() < due {
+                            Some((due, None))
+                        } else {
+                            entry.reminded = true;
+                            Some((Instant::now() + silence, Some(silence_text(entry, silence))))
+                        }
+                    }
+                    _ => None,
+                }
+            };
+            let Some((at, note)) = next else {
+                return std::future::pending().await;
+            };
+            if let Some(note) = note {
+                self.post_silence(id, note);
+            }
+            tokio::time::sleep_until(at.into()).await;
+        }
+    }
+
+    /// Post a silence reminder of task `id` to its owner, waking it.
+    fn post_silence(&self, id: &TaskId, note: String) {
+        let Some(branch) = self.task_token(id).map(|(_, info)| info.branch) else {
+            return;
+        };
+        let request = PostRequest {
+            branch,
+            source: SYSTEM_SOURCE.to_owned(),
+            post: Post {
+                effects: vec![Content::text(note)],
+                wake: true,
+                paced: false,
+            },
+            ack: None,
+        };
+        if self.post_tx.send(request).is_err() {
+            self.warn(format!(
+                "task {id} silence reminder failed: the post worker is not running"
+            ));
+        }
+    }
+
+    /// Set whether task `id` is resident (`Cx::set_resident`), from a call
+    /// on `branch`: its own task or a sub-agent's, still running. Becoming
+    /// an ordinary task again starts its silence afresh.
+    pub(crate) fn set_resident_from(
+        &self,
+        branch: &BranchId,
+        id: &TaskId,
+        resident: bool,
+    ) -> Result<()> {
+        let Some((_, info)) = self.task_token(id) else {
+            return Err(Error::TaskNotFound { id: id.clone() });
+        };
+        if !self.owns_task(branch, &info.branch) {
+            return Err(Error::TaskNotOwned { id: id.clone() });
+        }
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(entry) = inner.tasks.get_mut(id) else {
+                return Err(Error::TaskNotFound { id: id.clone() });
+            };
+            if !entry.info.status.is_running() {
+                return Err(Error::TaskEnded { id: id.clone() });
+            }
+            if entry.resident && !resident {
+                entry.heard = Instant::now();
+                entry.reminded = false;
+            }
+            entry.resident = resident;
+        }
+        self.signal_tasks();
+        Ok(())
     }
 
     /// Run a foreground call of a background-capable tool for at most
@@ -541,6 +659,9 @@ impl Kernel {
                     quiet: false,
                     cancelled_by: None,
                     silent: false,
+                    resident: false,
+                    heard: Instant::now(),
+                    reminded: false,
                 },
             );
             (id, token, info)
@@ -587,6 +708,8 @@ impl Kernel {
             let mut data = None;
             match update {
                 Progress::Append(text) => {
+                    entry.heard = Instant::now();
+                    entry.reminded = false;
                     entry.output.push_str(&text);
                     trim_buffer(entry);
                     append = Some(text);
@@ -749,6 +872,9 @@ impl Kernel {
             quiet: false,
             cancelled_by: None,
             silent: false,
+            resident: false,
+            heard: Instant::now(),
+            reminded: false,
         });
         drop(inner);
         self.signal_tasks();
@@ -818,18 +944,19 @@ impl Kernel {
 
     // ---- readiness / abort ----
 
-    /// True when `branch` owns a still-running task.
+    /// True when `branch` owns a still-running task that is not resident.
     pub(crate) fn branch_has_running_tasks(&self, branch: &BranchId) -> bool {
         self.inner
             .lock()
             .unwrap()
             .tasks
             .values()
-            .any(|e| &e.info.branch == branch && e.info.status.is_running())
+            .any(|e| &e.info.branch == branch && e.info.status.is_running() && !e.resident)
     }
 
-    /// Wait until every task owned by `branch` has ended and its completion
-    /// has been posted. Cancellable by the turn's token.
+    /// Wait until every task owned by `branch` that [holds](TaskEntry::holds)
+    /// it has ended and its completion has been posted. Cancellable by the
+    /// turn's token.
     pub(crate) async fn wait_branch_tasks(
         &self,
         branch: &BranchId,
@@ -842,9 +969,10 @@ impl Kernel {
             }
             let pending = {
                 let inner = self.inner.lock().unwrap();
-                inner.tasks.values().any(|e| {
-                    &e.info.branch == branch && (e.info.status.is_running() || !e.post_done)
-                })
+                inner
+                    .tasks
+                    .values()
+                    .any(|e| &e.info.branch == branch && e.holds())
             };
             if !pending {
                 return Ok(());
@@ -857,16 +985,16 @@ impl Kernel {
     }
 
     /// Is `branch` done for now: no loop running, no wake waiting to start
-    /// one, and no background sub-agent of it (or of a sub-agent below it)
-    /// still running or yet to report? A background tool task does not count:
-    /// it may never end (a dev server), and its completion wakes the branch
-    /// later like any post.
+    /// one, and no background task of it (or of a sub-agent below it) still
+    /// running or yet to report? A resident task (`watch`: a subscription,
+    /// a dev server) does not count: it may never end, and what it reports
+    /// wakes the branch later like any post.
     pub fn is_idle(&self, branch: &BranchId) -> Result<bool> {
         let subtree = self.branch_subtree(branch)?;
         let inner = self.inner.lock().unwrap();
         Ok(!Self::wakers_locked(&inner, &subtree)
             .iter()
-            .any(|w| !matches!(w.kind, crate::waker::WakerKind::Task { agent: false, .. })))
+            .any(|w| !matches!(w.kind, crate::waker::WakerKind::Task { resident: true, .. })))
     }
 
     /// Wait until `branch` [is idle](Self::is_idle), then push `branch.idle`:
@@ -936,44 +1064,6 @@ impl Kernel {
         }
         self.branch_subtree(requester)
             .is_ok_and(|set| set.contains(owner))
-    }
-
-    /// `task.wait` from a call on `branch` (`Cx::wait_task`): wait until the
-    /// task `id` (the branch's own or a sub-agent's) has ended and its note
-    /// is queued, or until the user messages `branch`, which gives `None`.
-    pub(crate) async fn wait_task_from(
-        &self,
-        branch: &BranchId,
-        id: &TaskId,
-    ) -> Result<Option<TaskInfo>> {
-        let Some((_, info)) = self.task_token(id) else {
-            return Err(Error::TaskNotFound { id: id.clone() });
-        };
-        if !self.owns_task(branch, &info.branch) {
-            return Err(Error::TaskNotOwned { id: id.clone() });
-        }
-        let mut changed = self.task_changed.subscribe();
-        loop {
-            {
-                let inner = self.inner.lock().unwrap();
-                if inner
-                    .wake_pending
-                    .get(branch)
-                    .is_some_and(|p| p.active && p.user)
-                {
-                    return Ok(None);
-                }
-                match inner.tasks.get(id) {
-                    None => return Err(Error::TaskNotFound { id: id.clone() }),
-                    Some(e) if !e.info.status.is_running() && e.post_done => {
-                        return Ok(Some(e.info.clone()));
-                    }
-                    Some(_) => {}
-                }
-            }
-            // The sender lives as long as the kernel.
-            let _ = changed.changed().await;
-        }
     }
 
     /// `task.kill` from a call on `branch` (`Cx::kill_task`): the same
@@ -1059,6 +1149,32 @@ fn completion_text(info: &TaskInfo, content: &Content, by: Option<CancelSource>)
     } else if info.truncated {
         text.push('\n');
         text.push_str(&task_output_hint(&info.id));
+    }
+    text
+}
+
+/// A silence reminder: how long the task has been quiet, then its last lines.
+fn silence_text(entry: &TaskEntry, silence: Duration) -> String {
+    let secs = silence.as_secs();
+    let quiet = if secs >= 60 && secs % 60 == 0 {
+        format!("{} minutes", secs / 60)
+    } else {
+        format!("{}s", silence.as_secs_f64())
+    };
+    let id = &entry.info.id;
+    let mut text = format!(
+        "task {id} ({}) has printed nothing for {quiet} and is still running. If it hangs, \
+         `invoke` `task.kill` on {RUMU_WORKSPACE}:/tasks/{id}; if it is a service meant to \
+         run on, `task.detach` it.",
+        entry.info.what()
+    );
+    let lines: Vec<&str> = entry.output.lines().collect();
+    if lines.is_empty() {
+        text.push_str("\nno output so far");
+    } else {
+        let tail = lines[lines.len().saturating_sub(SILENCE_LINES)..].join("\n");
+        text.push_str("\nits last lines:\n");
+        text.push_str(&last_chars(&tail, SILENCE_CHARS));
     }
     text
 }

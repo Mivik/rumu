@@ -614,8 +614,9 @@ pub trait Runtime: History {
     async fn send(&self, _target: &BranchId, _content: Content) -> Result<()> {
         Err(Error::msg("this host cannot message branches"))
     }
-    /// Wait on the task `id` if `branch` owns it (see [`Cx::wait_task`]).
-    async fn wait_task(&self, _branch: &BranchId, _id: &TaskId) -> Result<Option<TaskInfo>> {
+    /// Set whether the task `id` is resident, if `branch` owns it (see
+    /// [`Cx::set_resident`]).
+    fn set_resident(&self, _branch: &BranchId, _id: &TaskId, _resident: bool) -> Result<()> {
         Err(Error::msg("this host has no tasks"))
     }
     /// Cancel the task `id` if `branch` owns it (see [`Cx::kill_task`]).
@@ -802,7 +803,8 @@ impl Cx {
     }
 
     /// Wait until the branch `target` (of any session) is idle: no turn
-    /// running or about to, no sub-agent still at work.
+    /// running or about to, no background task still at work but resident
+    /// ones.
     pub async fn wait_idle(&self, target: &BranchId) -> Result<()> {
         self.runtime.wait_idle(target).await
     }
@@ -814,12 +816,14 @@ impl Cx {
         self.runtime.send(target, content).await
     }
 
-    /// Wait until the background task `id` (this branch's or one of its
-    /// sub-agents') has ended and its completion note is on its way, and
-    /// return its final status; `None` when the user messages this branch
-    /// first.
-    pub async fn wait_task(&self, id: &TaskId) -> Result<Option<TaskInfo>> {
-        self.runtime.wait_task(&self.branch, id).await
+    /// Set whether the running background task `id` (this branch's or one
+    /// of its sub-agents') is resident: a subscription or a service that may
+    /// never end (`bash`'s `watch`, `task.detach`). A resident task does
+    /// not keep its branch from being idle, a sub-agent does not wait for it,
+    /// and the kernel does not remind anyone of its silence; `false`
+    /// (`task.attach`) makes it an ordinary task again.
+    pub fn set_resident(&self, id: &TaskId, resident: bool) -> Result<()> {
+        self.runtime.set_resident(&self.branch, id, resident)
     }
 
     /// Cancel the background task `id` and return its final status. Only a

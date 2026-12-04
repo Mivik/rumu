@@ -343,21 +343,20 @@ impl Plugin for TestPlugin {
                     data: Some(Tagged { tag, v: 1, data }),
                 }));
             }
-            "wait_task" => {
-                // `task.wait` as the workspace plugin runs it, on the
-                // session's first task.
-                let id = cx.history().tasks(&cx.session)?[0].id.clone();
-                return Ok(match cx.wait_task(&id).await {
-                    Ok(Some(info)) => ToolOutput::ok(format!("finished: {}", info.status.label())),
-                    Ok(None) => ToolOutput::ok("user"),
-                    Err(e) => ToolOutput::err(e.to_string()),
-                });
-            }
             "kill" => {
                 // `task.kill` as the workspace plugin runs it.
                 let id = rumu_core::TaskId::from(args["id"].as_str().unwrap_or_default());
                 return Ok(match cx.kill_task(&id).await {
                     Ok(info) => ToolOutput::ok(format!("task {id}: {}", info.status.label())),
+                    Err(e) => ToolOutput::err(e.to_string()),
+                });
+            }
+            "resident" => {
+                // `task.detach` / `task.attach` as the workspace plugin runs them.
+                let id = rumu_core::TaskId::from(args["id"].as_str().unwrap_or_default());
+                let on = args["on"].as_bool().unwrap_or(true);
+                return Ok(match cx.set_resident(&id, on) {
+                    Ok(()) => ToolOutput::ok("set"),
                     Err(e) => ToolOutput::err(e.to_string()),
                 });
             }
@@ -393,6 +392,26 @@ impl Plugin for TestPlugin {
                     .unwrap_or("finished work")
                     .to_owned();
                 return Ok(ToolOutput::ok(out));
+            }
+            // A resident service: marks its own task, then runs on.
+            "serve" => {
+                let call = cx.call().map(|c| c.id.clone()).unwrap_or_default();
+                if let Some(t) = cx
+                    .history()
+                    .tasks(&cx.session)?
+                    .into_iter()
+                    .find(|t| t.call_id == call)
+                {
+                    cx.set_resident(&t.id, true)?;
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                return Ok(ToolOutput::ok("served"));
+            }
+            // Prints a line, then hangs.
+            "hang" => {
+                cx.progress(Progress::Append("waiting for the daemon\n".into()));
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                return Ok(ToolOutput::ok("unhung"));
             }
             "nap" => {
                 let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(20);
@@ -5027,6 +5046,141 @@ async fn background_tool_returns_task_id_and_completion_wakes_idle_branch() {
     assert_eq!(tasks[0].result.as_ref().unwrap().text, "all done");
 }
 
+/// A running background task keeps its branch from being idle; a resident
+/// one (`watch`, `task.detach`) does not, until `task.attach`.
+#[tokio::test]
+async fn background_tasks_keep_the_branch_busy_unless_resident() {
+    let plugin = Arc::new(background_plugin(
+        "bg",
+        &["bgwork", "serve", "resident"],
+        vec![],
+        noop_hooks(),
+        noop_tools(),
+    ));
+    let (kernel, _llm, session, branch) = setup(
+        vec![plugin],
+        vec![
+            LlmResponse::calls(vec![ToolCall::new(
+                "c1",
+                "serve",
+                json!({ "background": true }),
+            )]),
+            LlmResponse::text("serving"),
+            LlmResponse::calls(vec![ToolCall::new(
+                "c2",
+                "bgwork",
+                json!({ "ms": 60_000, "background": true }),
+            )]),
+            LlmResponse::text("working"),
+            LlmResponse::calls(vec![ToolCall::new(
+                "c3",
+                "resident",
+                json!({ "id": "$task", "on": true }),
+            )]),
+            LlmResponse::text("detached"),
+            LlmResponse::calls(vec![ToolCall::new(
+                "c4",
+                "resident",
+                json!({ "id": "$task", "on": false }),
+            )]),
+            LlmResponse::text("attached"),
+        ],
+    )
+    .await;
+    run_turn(&kernel, &branch, "serve").await;
+    wait_until(Duration::from_secs(5), || {
+        kernel.is_idle(&branch).unwrap_or(false)
+    })
+    .await;
+    assert!(kernel.tasks(&session).unwrap()[0].status.is_running());
+
+    run_turn(&kernel, &branch, "work").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!kernel.is_idle(&branch).unwrap());
+
+    // `task.detach` frees the branch; `task.attach` holds it again.
+    run_turn(&kernel, &branch, "detach").await;
+    wait_until(Duration::from_secs(5), || {
+        kernel.is_idle(&branch).unwrap_or(false)
+    })
+    .await;
+    run_turn(&kernel, &branch, "attach").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!kernel.is_idle(&branch).unwrap());
+    kernel.abort_tasks(&branch, true, rumu_kernel::CancelSource::User);
+    wait_until(Duration::from_secs(5), || {
+        kernel.is_idle(&branch).unwrap_or(false)
+    })
+    .await;
+}
+
+/// A background task quiet for the silence limit wakes its owner once with
+/// its last lines; a resident one is not reminded.
+#[tokio::test]
+async fn a_silent_task_reminds_its_owner_once() {
+    let plugin = Arc::new(background_plugin(
+        "bg",
+        &["hang", "serve"],
+        vec![],
+        noop_hooks(),
+        noop_tools(),
+    ));
+    let (kernel, _llm, session, branch) = setup(
+        vec![plugin],
+        vec![
+            LlmResponse::calls(vec![
+                ToolCall::new("c1", "hang", json!({ "background": true })),
+                ToolCall::new("c2", "serve", json!({ "background": true })),
+            ]),
+            LlmResponse::text("started"),
+            LlmResponse::text("reminded"),
+        ],
+    )
+    .await;
+    kernel.set_wake_debounce(Duration::from_millis(10));
+    kernel.set_task_silence(Duration::from_millis(300));
+    let mut rx = kernel.tap_pushes();
+    let (done, _, _) = turn(&kernel, &branch, &mut rx, "go").await;
+    assert_eq!(done["method"], "turn.done");
+    let id = kernel
+        .tasks(&session)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.call_id == "c1")
+        .unwrap()
+        .id;
+
+    let note = wait_push(
+        &mut rx,
+        |v| pushed_note_text(v).is_some_and(|t| t.contains("has printed nothing")),
+        "the silence reminder",
+    )
+    .await;
+    let text = pushed_note_text(&note).unwrap();
+    assert!(text.starts_with(&format!("task {id} (hang ")), "{text}");
+    assert!(text.contains("and is still running"), "{text}");
+    assert!(
+        text.ends_with("its last lines:\nwaiting for the daemon"),
+        "{text}"
+    );
+    let (done, seen) = collect_turn(&mut rx, &branch.0).await;
+    assert_eq!(done["method"], "turn.done");
+    assert_eq!(turn_starts(&seen, "wake"), 1, "{seen:?}");
+
+    // Once per silence, and never for the resident task.
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let (nodes, _) = kernel.branch_path(&branch).unwrap();
+    let reminders = nodes
+        .iter()
+        .filter(|n| {
+            matches!(&n.body, NodeBody::Note { content, .. }
+            if content.text.contains("has printed nothing"))
+        })
+        .count();
+    assert_eq!(reminders, 1);
+    kernel.abort_tasks(&branch, true, rumu_kernel::CancelSource::User);
+}
+
 /// A model's foreground call of a background-capable tool still running at
 /// its `timeout` moves to the background: the result names the task and the
 /// output so far, and the same work finishes there. One that ends in time is
@@ -5431,10 +5585,7 @@ async fn stop_ends_the_reply_and_keeps_its_tasks() {
     .await;
 
     kernel.stop(&branch).unwrap();
-    wait_until(Duration::from_secs(5), || {
-        kernel.is_idle(&branch).unwrap_or(false)
-    })
-    .await;
+    wait_until(Duration::from_secs(5), || !kernel.is_running(&branch)).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(
         kernel.tasks(&session).unwrap()[0].status.is_running(),
@@ -6591,50 +6742,4 @@ async fn a_held_decision_waits_for_the_answer() {
     let (done, _) = collect_turn(&mut rx, &branch.0).await;
     assert_eq!(done["method"], "turn.done", "{done}");
     assert_eq!(tool_result(&kernel, &branch), "answered \"yes\"");
-}
-
-/// `task.wait` holds the turn until the task's note is queued: the note lands
-/// before the next model call of the same turn, and no wake turn follows.
-#[tokio::test]
-async fn waiting_on_a_task_holds_the_turn_until_its_note() {
-    let plugin = Arc::new(background_plugin(
-        "bg",
-        &["bgwork", "wait_task"],
-        vec![],
-        noop_hooks(),
-        noop_tools(),
-    ));
-    let (kernel, _llm, _session, branch) = setup(
-        vec![plugin],
-        vec![
-            LlmResponse::calls(vec![
-                ToolCall::new(
-                    "c1",
-                    "bgwork",
-                    json!({ "ms": 100, "out": "all done", "background": true }),
-                ),
-                ToolCall::new("c2", "wait_task", json!({})),
-            ]),
-            LlmResponse::text("got it"),
-        ],
-    )
-    .await;
-    kernel.set_wake_debounce(Duration::from_millis(10));
-
-    let (_, nodes, _) = run_turn(&kernel, &branch, "go").await;
-    let (text, err) = result_text(&nodes, "c2");
-    assert!(!err, "{text}");
-    assert_eq!(text, "finished: ok");
-    let at = |pred: &dyn Fn(&NodeBody) -> bool| nodes.iter().position(|n| pred(&n.body)).unwrap();
-    let note = at(&|b| {
-        matches!(b, NodeBody::Note { content, .. }
-        if content.decode::<TaskDone>().is_some())
-    });
-    let reply =
-        at(&|b| matches!(b, NodeBody::Assistant { content, .. } if content.text == "got it"));
-    assert!(note < reply);
-
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(task_note_count(&kernel.branch_path(&branch).unwrap().0), 1);
-    assert!(kernel.is_idle(&branch).unwrap());
 }
