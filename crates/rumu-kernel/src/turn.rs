@@ -822,7 +822,6 @@ impl Kernel {
                                 {
                                     Ok(AgentRun::Summary(text)) => ToolOutput::ok(text),
                                     Ok(AgentRun::Interrupted(text)) => ToolOutput::err(text),
-                                    Ok(AgentRun::Aborted) => ToolOutput::err("aborted"),
                                     Ok(AgentRun::Refused(message)) => ToolOutput::err(message),
                                     Err(e) => ToolOutput::err(format!("agent failed: {e}")),
                                 }
@@ -1272,17 +1271,6 @@ impl Kernel {
             }
         };
 
-        // Concurrency gate: excess sub-agents wait for a permit, and an abort
-        // while waiting must not start a child at all.
-        let gate = self.inner.lock().unwrap().agent_gate.clone();
-        let _permit = tokio::select! {
-            biased;
-            _ = parent_token.cancelled() => return Ok(AgentRun::Aborted),
-            permit = gate.acquire_owned() => {
-                permit.map_err(|_| Error::Internal("agent gate closed".into()))?
-            }
-        };
-
         // The child token is created from the parent loop's token before the
         // branch is published, so an abort from here on propagates.
         let token = parent_token.child_token();
@@ -1430,8 +1418,6 @@ pub(crate) enum AgentRun {
     /// The child branch was cancelled before it finished (the user stopped
     /// it, or its parent / task was cancelled): its partial summary.
     Interrupted(String),
-    /// The parent was aborted while waiting for a concurrency permit.
-    Aborted,
     /// A limit refused the call before any child branch existed.
     Refused(String),
 }

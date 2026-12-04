@@ -100,10 +100,6 @@ pub enum Error {
     #[error("node {0} is not on the main line")]
     OffTheLine(NodeId),
 
-    /// The per-branch running-task limit was reached.
-    #[error("branch already has {running} running tasks (limit {limit})")]
-    TooManyTasks { running: usize, limit: usize },
-
     /// A hook matcher failed to compile.
     #[error("hook {plugin}/{hook}: {source}")]
     Hook {

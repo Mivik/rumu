@@ -113,55 +113,6 @@ fn fill_task_id(resp: &mut LlmResponse, nodes: &[Node]) {
     }
 }
 
-// ---------- concurrency-tracking fake LLM ----------
-
-/// Like [`FakeLlm`], but records how many sub-agent completions overlap.
-/// A sub-agent call is recognised by its `You are now a sub-agent` user node
-/// (the `context: "none"` children used by the concurrency tests).
-struct TrackedLlm {
-    inner: ScriptedLlm,
-    active: AtomicUsize,
-    max_active: AtomicUsize,
-    child_sleep: Duration,
-}
-
-impl TrackedLlm {
-    fn new(scripted: Vec<LlmResponse>, child_sleep: Duration) -> Self {
-        Self {
-            inner: ScriptedLlm::strict(scripted),
-            active: AtomicUsize::new(0),
-            max_active: AtomicUsize::new(0),
-            child_sleep,
-        }
-    }
-}
-
-#[async_trait]
-impl Llm for TrackedLlm {
-    async fn complete(
-        &self,
-        pick: rumu_core::ModelPick<'_>,
-        system: &str,
-        tools: &[ToolSpec],
-        nodes: &[Node],
-        on_delta: Option<OnDelta>,
-    ) -> std::result::Result<LlmResponse, rumu_kernel::LlmError> {
-        let is_child = nodes.iter().any(|n| match &n.body {
-            NodeBody::User { content } => content.text.contains("You are now a sub-agent"),
-            _ => false,
-        });
-        if is_child {
-            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
-            self.max_active.fetch_max(now, Ordering::SeqCst);
-            tokio::time::sleep(self.child_sleep).await;
-            self.active.fetch_sub(1, Ordering::SeqCst);
-        }
-        self.inner
-            .complete(pick, system, tools, nodes, on_delta)
-            .await
-    }
-}
-
 // ---------- failing fake LLM ----------
 
 /// A genai-shaped transient failure (its `HttpError` Display).
@@ -2511,116 +2462,6 @@ async fn agent_depth_limit_refuses_the_fourth_level() {
     assert!(
         text.contains("agent depth limit reached; do the work yourself"),
         "{text}"
-    );
-}
-
-/// The concurrency gate serialises sub-agent loops (set to 1 here) even when
-/// a script fans them out with `Promise.all`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn agent_concurrency_limit_serialises_script_fanout() {
-    let plugin = Arc::new(plugin_with(
-        "branch",
-        &["fanout"],
-        vec![],
-        noop_hooks(),
-        noop_tools(),
-    ));
-    let llm = Arc::new(TrackedLlm::new(
-        vec![
-            LlmResponse::calls(vec![ToolCall::new(
-                "f1",
-                "fanout",
-                json!({ "tasks": ["a", "b"] }),
-            )]),
-            LlmResponse::text("child a"),
-            LlmResponse::text("child b"),
-            LlmResponse::text("parent done"),
-        ],
-        Duration::from_millis(80),
-    ));
-    let kernel = Kernel::new(
-        Arc::new(Store::in_memory()),
-        llm.clone(),
-        vec![plugin],
-        Workspaces::default(),
-    )
-    .unwrap();
-    let (session, _) = kernel.create_session("assistant".into()).await.unwrap();
-    let branch = BranchId::from(session.main_branch.0.as_str());
-    kernel.set_agent_concurrency(1);
-
-    run_turn_on(&kernel, &branch, "go").await;
-    assert_eq!(
-        llm.max_active.load(Ordering::SeqCst),
-        1,
-        "with one permit the two sub-agents cannot overlap"
-    );
-    let agents = kernel
-        .session_tree(&session.id)
-        .unwrap()
-        .2
-        .into_iter()
-        .filter(|b| matches!(b.kind, rumu_core::BranchKind::Agent { .. }))
-        .count();
-    assert_eq!(agents, 2);
-}
-
-/// Aborting while an agent waits for a permit must not start its child.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn abort_while_waiting_for_an_agent_permit_creates_no_child() {
-    let plugin = Arc::new(plugin_with(
-        "branch",
-        &["fanout"],
-        vec![],
-        noop_hooks(),
-        noop_tools(),
-    ));
-    let llm = Arc::new(TrackedLlm::new(
-        vec![
-            LlmResponse::calls(vec![ToolCall::new(
-                "f1",
-                "fanout",
-                json!({ "tasks": ["a", "b"] }),
-            )]),
-            LlmResponse::text("child a"),
-            LlmResponse::text("child b"),
-        ],
-        Duration::from_secs(120),
-    ));
-    let kernel = Kernel::new(
-        Arc::new(Store::in_memory()),
-        llm,
-        vec![plugin],
-        Workspaces::default(),
-    )
-    .unwrap();
-    let (session, _) = kernel.create_session("assistant".into()).await.unwrap();
-    let branch = BranchId::from(session.main_branch.0.as_str());
-    kernel.set_agent_concurrency(1);
-    let mut rx = kernel.tap_pushes();
-    kernel.prompt(&branch, "go").await.unwrap();
-
-    // Wait until exactly one child holds the permit (the other is waiting).
-    wait_until(Duration::from_secs(5), || {
-        agent_branches(&kernel, &session.id).len() == 1
-    })
-    .await;
-    kernel.abort(&branch).unwrap();
-    let done = wait_turn(&mut rx, Some(&branch.0)).await;
-    assert_eq!(done["method"], "turn.done", "{done}");
-
-    // The running child is cancelled by its parent token and closes out; the
-    // waiter sees the cancellation before the freed permit and starts nothing.
-    wait_until(Duration::from_secs(5), || {
-        let agents = agent_branches(&kernel, &session.id);
-        agents.len() == 1 && agents.iter().all(|b| b.status == BranchStatus::Done)
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
-        agent_branches(&kernel, &session.id).len(),
-        1,
-        "the waiting agent never created a branch"
     );
 }
 
@@ -5430,35 +5271,6 @@ async fn killing_a_sub_agent_kills_its_tasks() {
         .map(|v| v["params"]["branch"].clone())
         .collect();
     assert_eq!(wakes, vec![json!(branch.0)], "{seen:?}");
-}
-
-/// Running tasks per owner branch are capped.
-#[tokio::test]
-async fn per_branch_task_limit() {
-    let plugin = Arc::new(background_plugin(
-        "bg",
-        &["bgwork"],
-        vec![],
-        noop_hooks(),
-        noop_tools(),
-    ));
-    let (kernel, _llm, _s, branch) = setup(
-        vec![plugin],
-        vec![
-            LlmResponse::calls(vec![
-                ToolCall::new("c1", "bgwork", json!({ "ms": 500, "background": true })),
-                ToolCall::new("c2", "bgwork", json!({ "ms": 500, "background": true })),
-            ]),
-            LlmResponse::text("done"),
-        ],
-    )
-    .await;
-    kernel.set_max_tasks_per_branch(1);
-
-    let (_, nodes, _) = run_turn(&kernel, &branch, "go").await;
-    let (text, err) = result_text(&nodes, "c2");
-    assert!(err, "{text}");
-    assert!(text.contains("limit 1"), "{text}");
 }
 
 /// `branch.stop` ends the reply and leaves the background task it started

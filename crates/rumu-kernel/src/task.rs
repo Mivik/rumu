@@ -541,9 +541,9 @@ impl Kernel {
             .any(|d| d.params["branch"] == json!(branch) && d.params["call_id"] == call_id)
     }
 
-    /// Start a sub-agent as a background task. The agent permit is acquired
-    /// inside the task, so the model gets its id immediately. `call_id` is
-    /// the main-line call; a script's agent also names its `inner_call`.
+    /// Start a sub-agent as a background task; the model gets its id
+    /// immediately. `call_id` is the main-line call; a script's agent also
+    /// names its `inner_call`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_agent_task(
         self: &Arc<Self>,
@@ -590,7 +590,6 @@ impl Kernel {
             {
                 Ok(AgentRun::Summary(text)) => TaskOutcome::Result(Ok(ToolOutput::ok(text))),
                 Ok(AgentRun::Interrupted(text)) => TaskOutcome::Cancelled(text),
-                Ok(AgentRun::Aborted) => TaskOutcome::Cancelled(String::new()),
                 Ok(AgentRun::Refused(message)) => TaskOutcome::Result(Ok(ToolOutput::err(message))),
                 Err(e) => TaskOutcome::Result(Ok(ToolOutput::err(format!("agent failed: {e}")))),
             };
@@ -611,17 +610,6 @@ impl Kernel {
     ) -> Result<(TaskId, CancellationToken)> {
         let (id, token, info) = {
             let mut inner = self.inner.lock().unwrap();
-            let running = inner
-                .tasks
-                .values()
-                .filter(|e| &e.info.branch == branch && e.info.status.is_running())
-                .count();
-            if running >= inner.max_tasks_per_branch {
-                return Err(Error::TooManyTasks {
-                    running,
-                    limit: inner.max_tasks_per_branch,
-                });
-            }
             // Random ids: regenerate on the (astronomically unlikely) collision
             // with a task still in the table.
             let id = loop {

@@ -55,8 +55,7 @@ pub enum TaskKind {
         args_summary: String,
     },
     /// A background sub-agent. The child branch is created a moment after the
-    /// task starts (it may first wait for an agent permit), so it is absent
-    /// until then.
+    /// task starts, so it is absent until then.
     Agent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         child_branch: Option<BranchId>,

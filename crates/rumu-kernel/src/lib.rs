@@ -45,16 +45,12 @@ use rumu_core::{
 };
 use rumu_store::Store;
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, broadcast, mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 /// Maximum sub-agent nesting depth below the main branch. Overridable per
 /// kernel with [`Kernel::set_agent_depth`].
 pub const MAX_AGENT_DEPTH: usize = 3;
-/// At most this many sub-agent loops run concurrently kernel-wide; further
-/// calls wait for a permit (cancellable). Overridable per kernel with
-/// [`Kernel::set_agent_concurrency`].
-pub const MAX_CONCURRENT_AGENTS: usize = 8;
 /// Default timeout for hook calls. Overridable per kernel with
 /// [`Kernel::set_hook_timeout`].
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -67,9 +63,6 @@ pub const WAKE_DEBOUNCE: Duration = Duration::from_millis(50);
 pub const MAX_LLM_RETRIES: u32 = 5;
 /// Maximum nesting depth of `Cx::invoke` (A invokes B invokes A…).
 pub const MAX_INVOKE_DEPTH: usize = 4;
-/// At most this many running background tasks per owner branch. Overridable
-/// per kernel with [`Kernel::set_max_tasks_per_branch`].
-pub const MAX_TASKS_PER_BRANCH: usize = 16;
 /// Text retained in one task's output buffer: the last ~1 MiB. Earlier chunks
 /// are dropped (the task's info records the truncation).
 pub const TASK_OUTPUT_LIMIT: usize = 1024 * 1024;
@@ -192,14 +185,10 @@ pub(crate) struct Inner {
     pub task_silence: Duration,
     /// Maximum sub-agent nesting depth.
     pub agent_depth: usize,
-    /// Permit gate for concurrent sub-agent loops.
-    pub agent_gate: Arc<Semaphore>,
     /// The live table of background tasks; each one is also recorded in its
     /// session's journal, so a restart brings the table back (see
     /// `recover_tasks`).
     pub tasks: HashMap<TaskId, crate::task::TaskEntry>,
-    /// Running background tasks allowed per owner branch.
-    pub max_tasks_per_branch: usize,
     /// Questions waiting for the user, by id (`Cx::decide`).
     pub decisions: HashMap<String, decide::PendingDecision>,
     /// The last decision id handed out.
@@ -226,9 +215,7 @@ impl Default for Inner {
             wake_debounce: WAKE_DEBOUNCE,
             task_silence: task::TASK_SILENCE,
             agent_depth: MAX_AGENT_DEPTH,
-            agent_gate: Arc::new(Semaphore::new(MAX_CONCURRENT_AGENTS)),
             tasks: HashMap::new(),
-            max_tasks_per_branch: MAX_TASKS_PER_BRANCH,
             decisions: HashMap::new(),
             decision_seq: 0,
             assistant_model: Arc::new(|_| None),
@@ -380,12 +367,6 @@ impl Kernel {
         self.inner.lock().unwrap().agent_depth = depth;
     }
 
-    /// Override how many sub-agent loops may run concurrently. Only affects
-    /// calls that acquire a permit after this returns.
-    pub fn set_agent_concurrency(&self, limit: usize) {
-        self.inner.lock().unwrap().agent_gate = Arc::new(Semaphore::new(limit));
-    }
-
     /// Where assistants' models come from (none by default).
     pub fn set_assistant_model(&self, lookup: AssistantModel) {
         self.inner.lock().unwrap().assistant_model = lookup;
@@ -396,11 +377,6 @@ impl Kernel {
     pub(crate) fn model_of(&self, state: &PathState) -> Option<rumu_core::ModelUse> {
         let lookup = self.inner.lock().unwrap().assistant_model.clone();
         state.model.clone().or_else(|| lookup(&state.assistant))
-    }
-
-    /// Override the per-branch limit on running background tasks.
-    pub fn set_max_tasks_per_branch(&self, limit: usize) {
-        self.inner.lock().unwrap().max_tasks_per_branch = limit;
     }
 
     /// Test helper: mirror all pushes into an mpsc queue and return the receiver.
@@ -1269,9 +1245,9 @@ impl Kernel {
 
     /// Run a turn's body on `branch` (whose loop guard is `token`), then
     /// clean up after it. A finished sub-agent runs again like any branch — a
-    /// message from the user, a wake: it takes an agent permit, is Active
-    /// while it runs, and hands the turn's reply to its parent as a note that
-    /// wakes it, the way its first run handed back the `agent` result.
+    /// message from the user, a wake: it is Active while it runs, and hands
+    /// the turn's reply to its parent as a note that wakes it, the way its
+    /// first run handed back the `agent` result.
     pub(crate) async fn run_and_finish(
         self: &Arc<Self>,
         branch: BranchId,
@@ -1283,19 +1259,7 @@ impl Kernel {
             self.finish_turn(branch, res.as_ref().err(), None).await;
             return;
         };
-        let gate = self.inner.lock().unwrap().agent_gate.clone();
-        let permit = tokio::select! {
-            biased;
-            _ = token.cancelled() => None,
-            permit = gate.acquire_owned() => permit.ok(),
-        };
-        let res = match permit {
-            Some(_) => run.await,
-            None => {
-                self.push("turn.done", json!({ "branch": branch }));
-                Ok(None)
-            }
-        };
+        let res = run.await;
         let report = match &res {
             Ok(None) => None,
             Ok(Some(outcome)) => Some(crate::turn::agent_summary(
