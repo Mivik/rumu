@@ -82,9 +82,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             @mousedown.middle.prevent
             @contextmenu.prevent="toggle"
           >
-            <span class="flex size-2 flex-none items-center justify-center">
-              <SessionDot :session="s" />
-            </span>
+            <SessionDot :session="s" />
             <span class="min-w-0 flex-1 truncate">{{ s.title || t('common.untitled') }}</span>
             <button
               type="button"
