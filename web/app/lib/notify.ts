@@ -7,7 +7,9 @@
 import { reactive, watch } from 'vue'
 import { t } from '../i18n'
 import type { SessionInfo } from './types'
+import type { SessionStatus } from './generated/SessionStatus'
 import { state } from './state/state'
+import { sessionStatus } from './state/derived'
 
 const KEY = 'rumu.notify'
 
@@ -53,7 +55,7 @@ export async function enableNotify(on: boolean): Promise<void> {
   notifyPrefs.enabled = permission.value === 'granted'
 }
 
-function eventOf(prev: SessionInfo['status'], next: SessionInfo['status']): NotifyEvent | null {
+function eventOf(prev: SessionStatus, next: SessionStatus): NotifyEvent | null {
   if (prev === next) return null
   if (next === 'waiting') return 'waiting'
   if (next === 'failed') return 'failed'
@@ -64,7 +66,7 @@ function eventOf(prev: SessionInfo['status'], next: SessionInfo['status']): Noti
 /** `session.updated`: notify about the move from `prev` to `next`. */
 export function notifyStatus(prev: SessionInfo | undefined, next: SessionInfo): void {
   if (!prev || !notifyPrefs.enabled || !notifySupported || Notification.permission !== 'granted') return
-  const event = eventOf(prev.status, next.status)
+  const event = eventOf(sessionStatus(prev), sessionStatus(next))
   if (!event || !notifyPrefs.events[event]) return
   const looking =
     document.visibilityState === 'visible' &&

@@ -15,6 +15,7 @@
 
 import { computed, reactive, watch } from 'vue'
 import { rumu } from './api'
+import { notifyStatus } from './notify'
 import { state } from './state/state'
 import type { Assistant, Project, SessionId, SessionInfo } from './types'
 
@@ -178,6 +179,8 @@ rumu.onMachinePush('session.updated', (name, p) => {
   if (!m) return
   const info = (p as { session: SessionInfo }).session
   const i = m.sessions.findIndex((x) => x.id === info.id)
+  // The shown machine's notify from the store's push (pushes.ts).
+  if (name !== rumu.target) notifyStatus(m.sessions[i], info)
   if (i >= 0) m.sessions[i] = info
   else m.sessions.push(info)
   machines.of[info.id] = name
