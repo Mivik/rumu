@@ -146,6 +146,16 @@ impl Llm for ScriptedLlm {
                 stream(&cb, Delta::Reasoning, &thought, self.chunk_delay).await;
             }
             stream(&cb, Delta::Text, &response.text, self.chunk_delay).await;
+            for call in &response.tool_calls {
+                let args = call.args.to_string();
+                let delta = |args| Delta::ToolArgs {
+                    id: call.call_id.clone(),
+                    name: call.name.clone(),
+                    args,
+                };
+                cb(delta(String::new()));
+                stream(&cb, delta, &args, self.chunk_delay).await;
+            }
         }
         Ok(response)
     }

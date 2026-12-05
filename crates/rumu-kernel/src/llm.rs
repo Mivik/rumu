@@ -150,6 +150,14 @@ fn transient_message(message: &str) -> bool {
 pub enum Delta {
     Text(String),
     Reasoning(String),
+    /// The next piece of a tool call's arguments (raw JSON text, unfinished
+    /// until the call lands). A call's first delta may carry no text: it
+    /// says the call has started.
+    ToolArgs {
+        id: String,
+        name: String,
+        args: String,
+    },
 }
 
 pub type OnDelta = Arc<dyn Fn(Delta) + Send + Sync>;

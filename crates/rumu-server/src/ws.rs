@@ -671,10 +671,11 @@ impl Feed {
     /// when that is of the same kind (text / reasoning): one push carries
     /// the run of deltas, with the last one's `seq`, the first one's `at`
     /// and `from` (its `seq`). A kind switch starts a new push, so the
-    /// client sees reasoning and text in the order they came.
+    /// client sees reasoning and text in the order they came. A tool call's
+    /// arguments (`args`) gather per call.
     fn gather_delta(&mut self, push: Value) {
         let kind = |v: &Value| {
-            ["text", "reasoning"]
+            ["text", "reasoning", "args"]
                 .into_iter()
                 .find(|k| v["params"][k].is_string())
         };
@@ -687,7 +688,7 @@ impl Feed {
         let (Some(waiting), Some(k)) = (waiting, kind(&push)) else {
             return self.hold(push, DELTA_EVERY);
         };
-        if kind(waiting) != Some(k) {
+        if kind(waiting) != Some(k) || waiting["params"]["call"] != push["params"]["call"] {
             return self.hold(push, DELTA_EVERY);
         }
         let params = &mut waiting["params"];
@@ -2323,5 +2324,20 @@ mod tests {
                 json!({}),
             ]
         );
+    }
+
+    /// A tool call's argument deltas gather per call.
+    #[test]
+    fn feed_merges_tool_args_per_call() {
+        let delta = |call: &str, s: &str, seq: u64, at: u64| json!({ "method": "llm.delta", "params": { "branch": "a", "call": call, "name": "bash", "args": s, "seq": seq, "at": at } });
+        let mut feed = Feed::default();
+        assert!(feed.take(delta("c1", "{\"co", 1, 0)).is_empty());
+        assert!(feed.take(delta("c1", "mmand\"", 2, 4)).is_empty());
+        assert!(feed.take(delta("c2", "", 3, 0)).is_empty());
+        assert!(feed.take(delta("c2", "{}", 4, 0)).is_empty());
+        let out = feed.take(json!({ "method": "node.appended", "params": {} }));
+        let args: Vec<_> = out.iter().map(|v| v["params"]["args"].clone()).collect();
+        assert_eq!(args, [json!("{\"command\""), json!("{}"), Value::Null]);
+        assert_eq!(out[0]["params"]["from"], 1);
     }
 }

@@ -542,6 +542,31 @@ impl Kernel {
                                 json!({ "branch": dbranch, "reasoning": r, "seq": seq, "at": at }),
                             )
                         }
+                        Delta::ToolArgs { id, name, args } => {
+                            let i = match buf.calls.iter().position(|c| c.id == id) {
+                                Some(i) => i,
+                                None => {
+                                    buf.calls.push(crate::StreamedCall {
+                                        id: id.clone(),
+                                        name: name.clone(),
+                                        args: String::new(),
+                                        units: 0,
+                                    });
+                                    buf.calls.len() - 1
+                                }
+                            };
+                            let call = &mut buf.calls[i];
+                            let at = call.units;
+                            call.units += args.encode_utf16().count();
+                            call.args.push_str(&args);
+                            k.push(
+                                "llm.delta",
+                                json!({
+                                    "branch": dbranch, "call": id, "name": name,
+                                    "args": args, "seq": seq, "at": at,
+                                }),
+                            )
+                        }
                     }
                 }) as crate::OnDelta)
             };

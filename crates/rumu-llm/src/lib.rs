@@ -33,7 +33,7 @@ mod list;
 pub mod presets;
 mod probe;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -452,6 +452,15 @@ impl Target {
         if let Some(last) = req.tools.as_mut().and_then(|t| t.last_mut()) {
             last.cache_control = Some(CacheControl::Ephemeral);
         }
+        // Fine-grained tool streaming: Anthropic otherwise buffers each
+        // call's input to validate it, and the UI sees it arrive in lumps.
+        // Unvalidated input that does not parse goes back as `INVALID_JSON`
+        // (see `call_args`).
+        if self.protocol == Protocol::Anthropic {
+            for tool in req.tools.iter_mut().flatten() {
+                tool.eager_input_streaming = Some(true);
+            }
+        }
 
         let dropped = Arc::new(AtomicUsize::new(0));
         let opts = self.options(dropped.clone(), session);
@@ -472,10 +481,13 @@ impl Target {
         let mut reason_ms: Option<u64> = None;
         let mut ttft_ms: Option<u64> = None;
         let mut end: Option<genai::chat::StreamEnd> = None;
+        // How much of each tool call's arguments went out as deltas, by call
+        // id: genai hands over the whole of them so far on every chunk.
+        let mut args_sent: HashMap<String, usize> = HashMap::new();
         let mut stream = res.stream;
         while let Some(ev) = stream.next().await {
             let ev = ev.map_err(|e| {
-                let streamed = !text.is_empty() || !reasoning.is_empty();
+                let streamed = !text.is_empty() || !reasoning.is_empty() || !args_sent.is_empty();
                 (LlmError::Stream(e.to_string()), streamed)
             })?;
             if ttft_ms.is_none()
@@ -507,6 +519,37 @@ impl Target {
                         cb(Delta::Reasoning(c.content));
                     }
                 }
+                ChatStreamEvent::ToolCallChunk(c) => {
+                    let c = c.tool_call;
+                    if c.fn_name.is_empty() {
+                        continue;
+                    }
+                    // A string while it streams; a provider that sends the
+                    // call whole (Gemini) hands over the parsed value.
+                    let whole = match &c.fn_arguments {
+                        Value::String(s) => std::borrow::Cow::Borrowed(s.as_str()),
+                        Value::Null => std::borrow::Cow::Borrowed(""),
+                        v => std::borrow::Cow::Owned(v.to_string()),
+                    };
+                    let (sent, new) = match args_sent.get(&c.call_id) {
+                        Some(&n) => (n, false),
+                        None => (0, true),
+                    };
+                    let Some(more) = whole.get(sent..) else {
+                        continue;
+                    };
+                    if more.is_empty() && !new {
+                        continue;
+                    }
+                    if let Some(cb) = &on_delta {
+                        cb(Delta::ToolArgs {
+                            id: c.call_id.clone(),
+                            name: c.fn_name.clone(),
+                            args: more.to_owned(),
+                        });
+                    }
+                    args_sent.insert(c.call_id, whole.len());
+                }
                 ChatStreamEvent::End(e) => end = Some(e),
                 _ => {}
             }
@@ -524,7 +567,11 @@ impl Target {
             .map(|cs| {
                 cs.iter()
                     .map(|c| {
-                        ToolCall::new(c.call_id.clone(), c.fn_name.clone(), c.fn_arguments.clone())
+                        ToolCall::new(
+                            c.call_id.clone(),
+                            c.fn_name.clone(),
+                            call_args(&c.fn_arguments),
+                        )
                     })
                     .collect()
             })
@@ -698,6 +745,22 @@ impl Llm for GenaiLlm {
 
 /// Bytes of `req` serialized as JSON. The wire body adds the protocol's own
 /// field names, but text and base64 images make up the bulk either way.
+/// A captured call's arguments as an object. genai leaves them a string when
+/// they do not parse (cut off by `max_tokens`, or unvalidated under
+/// fine-grained streaming); that goes to the tool, and back to the provider,
+/// as `{"INVALID_JSON": <text>}` — Anthropic's own convention, and a provider
+/// refuses a tool call whose input is not an object.
+fn call_args(args: &Value) -> Value {
+    match args {
+        Value::String(s) => match serde_json::from_str::<Value>(s) {
+            Ok(v @ Value::Object(_)) => v,
+            _ => json!({ "INVALID_JSON": s }),
+        },
+        Value::Null => json!({}),
+        v => v.clone(),
+    }
+}
+
 fn json_len(req: &genai::chat::ChatRequest) -> u64 {
     struct Count(u64);
     impl std::io::Write for Count {

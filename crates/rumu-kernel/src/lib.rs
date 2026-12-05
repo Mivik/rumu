@@ -142,12 +142,28 @@ pub struct Streamed {
     /// shows it from this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compacting: Option<LiveCompaction>,
+    /// The tool calls whose arguments are streaming, in the order they
+    /// started.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<StreamedCall>,
     /// Lengths of `text` / `reasoning` in UTF-16 units (a JS string's
     /// `length`): each push's `at`, where its chunk starts in its stream.
     #[serde(skip)]
     pub text_units: usize,
     #[serde(skip)]
     pub reasoning_units: usize,
+}
+
+/// A tool call of the model call in flight, its arguments as streamed so
+/// far (raw, unfinished JSON).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StreamedCall {
+    pub id: String,
+    pub name: String,
+    pub args: String,
+    /// `args`' length in UTF-16 units (see [`Streamed::text_units`]).
+    #[serde(skip)]
+    pub units: usize,
 }
 
 /// A compaction in flight (see [`Streamed::compacting`]).

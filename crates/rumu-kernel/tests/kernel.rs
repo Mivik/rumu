@@ -6102,6 +6102,65 @@ async fn live_turns_snapshot_the_stream_in_flight() {
 }
 
 #[tokio::test]
+async fn tool_call_args_stream_before_the_call_lands() {
+    let args = json!({ "command": "echo a command long enough to stream in several chunks" });
+    let llm = ScriptedLlm::strict([
+        LlmResponse::calls([ToolCall::new("c1", "bash", args.clone())]),
+        LlmResponse::text("done"),
+    ])
+    .with_chunk_delay(Duration::from_millis(20));
+    let kernel = Kernel::new(
+        Arc::new(Store::in_memory()),
+        Arc::new(llm),
+        vec![],
+        Workspaces::default(),
+    )
+    .unwrap();
+    let (session, _) = kernel.create_session("assistant".into()).await.unwrap();
+    let branch = session.main_branch.clone();
+    let mut rx = kernel.tap_pushes();
+    kernel.prompt(&branch, "hi").await.unwrap();
+
+    // The call shows up with no arguments, then they follow piece by piece,
+    // each at where it starts; the snapshot holds what went out.
+    let mut seen = String::new();
+    let mut pieces = 0;
+    while let Some(v) = rx.recv().await {
+        let p = &v["params"];
+        if v["method"] != "llm.delta" || p["call"] != "c1" {
+            continue;
+        }
+        assert_eq!(p["name"], "bash");
+        assert_eq!(p["at"].as_u64().unwrap() as usize, seen.len());
+        seen.push_str(p["args"].as_str().unwrap());
+        pieces += 1;
+        if pieces == 3 {
+            break;
+        }
+    }
+    let live = kernel.live_turns(&session.id).unwrap();
+    let call = &live[&branch].calls[0];
+    assert_eq!((call.id.as_str(), call.name.as_str()), ("c1", "bash"));
+    assert!(
+        call.args.starts_with(&seen) && !seen.is_empty(),
+        "{call:?} vs {seen:?}"
+    );
+
+    // The rest arrives before the call lands, whole.
+    loop {
+        let v = rx.recv().await.unwrap();
+        if v["method"] == "node.appended" && v["params"]["node"]["body"]["type"] == "assistant" {
+            break;
+        }
+        if v["method"] == "llm.delta" && v["params"]["call"] == "c1" {
+            seen.push_str(v["params"]["args"].as_str().unwrap());
+        }
+    }
+    assert_eq!(serde_json::from_str::<Value>(&seen).unwrap(), args);
+    wait_turn(&mut rx, None).await;
+}
+
+#[tokio::test]
 async fn model_use_marker_is_written_only_when_the_pick_changes() {
     use rumu_core::{Effort, ModelUse};
     let (kernel, llm, _s, b) = setup(vec![], vec![LlmResponse::text("ok")]).await;
