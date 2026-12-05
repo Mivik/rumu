@@ -26,6 +26,7 @@ import {
 } from '../../lib/store'
 import { toast } from '../../lib/state/ui'
 import type { LibraryCard } from '../../lib/types'
+import ConfirmPrompt from '../ui/ConfirmPrompt.vue'
 import Icon from '../ui/Icon.vue'
 import Popover from '../ui/Popover.vue'
 
@@ -38,11 +39,6 @@ const vRowIn: Directive<HTMLElement> = {
 }
 
 const ENTRY_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/
-
-const MENU_ITEM =
-  'flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink'
-const MENU_DANGER =
-  'flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-danger transition-colors duration-150 hover:bg-danger-soft'
 
 const query = computed(() => state.library.query.trim())
 const searching = computed(() => query.value.length > 0)
@@ -402,10 +398,10 @@ async function askDelete(node: TreeNode): Promise<void> {
 
 function deleteQuestion(node: TreeNode): string {
   const name = label(node)
-  if (node.kind === 'card') return t('library.deleteCardConfirm', { name })
+  if (node.kind === 'card') return t('common.deletePrompt', { name })
   const n = cardCount(node)
   if (node.kind === 'deck') return t('library.deleteDeckConfirm', { name, n })
-  return n ? t('library.deleteFolderConfirm', { name, n }) : t('library.deleteCardConfirm', { name })
+  return n ? t('library.deleteFolderConfirm', { name, n }) : t('common.deletePrompt', { name })
 }
 
 async function remove(node: TreeNode, close: () => void): Promise<void> {
@@ -704,7 +700,7 @@ const isFolder = (node: TreeNode): node is FolderNode => node.kind === 'folder'
                   <button
                     type="button"
                     role="menuitem"
-                    :class="MENU_ITEM"
+                    class="menu-item"
                     @click="
                       pick(close, () => newCard(place(node).deck, isFolder(node) ? `${node.path}/` : ''))
                     "
@@ -715,7 +711,7 @@ const isFolder = (node: TreeNode): node is FolderNode => node.kind === 'folder'
                   <button
                     type="button"
                     role="menuitem"
-                    :class="MENU_ITEM"
+                    class="menu-item"
                     @click="pick(close, () => beginNewFolder(node))"
                   >
                     <Icon name="mount" :size="14" />
@@ -725,7 +721,7 @@ const isFolder = (node: TreeNode): node is FolderNode => node.kind === 'folder'
                 <button
                   type="button"
                   role="menuitem"
-                  :class="MENU_ITEM"
+                  class="menu-item"
                   @click="pick(close, () => beginRename(node))"
                 >
                   <Icon name="edit" :size="14" />
@@ -733,37 +729,27 @@ const isFolder = (node: TreeNode): node is FolderNode => node.kind === 'folder'
                 </button>
                 <template v-if="node.kind !== 'deck' || !node.deck.assistant">
                   <div class="mx-1 my-1 h-px bg-line-soft/70" />
-                  <button type="button" role="menuitem" :class="MENU_DANGER" @click="askDelete(node)">
+                  <button type="button" role="menuitem" class="menu-item-danger" @click="askDelete(node)">
                     <Icon name="trash" :size="14" />
-                    {{ t('library.delete') }}
+                    {{ t('common.delete') }}
                   </button>
                 </template>
               </template>
-              <div v-else class="flex max-w-64 flex-col gap-1.5 px-1.5 py-1">
-                <p class="text-secondary text-ink">{{ deleteQuestion(node) }}</p>
-                <p
-                  v-if="node.kind === 'card' && confirmLinked"
-                  class="text-micro leading-relaxed text-danger"
-                >
-                  {{ t('library.linkedWarning') }}
-                </p>
-                <p v-else-if="node.kind === 'deck'" class="text-micro leading-relaxed text-ink-3">
-                  {{ t('library.deleteDeckNote') }}
-                </p>
-                <div class="mt-1 flex justify-end gap-1.5">
-                  <button type="button" class="btn" @click="confirming = null">
-                    {{ t('common.cancel') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-danger"
-                    :disabled="deleting"
-                    @click="remove(node, close)"
-                  >
-                    {{ t('library.delete') }}
-                  </button>
-                </div>
-              </div>
+              <ConfirmPrompt
+                v-else
+                :prompt="deleteQuestion(node)"
+                :warning="
+                  node.kind === 'card' && confirmLinked
+                    ? t('library.linkedWarning')
+                    : node.kind === 'deck'
+                      ? t('library.deleteDeckNote')
+                      : undefined
+                "
+                :confirm="t('common.delete')"
+                :busy="deleting"
+                @cancel="confirming = null"
+                @confirm="remove(node, close)"
+              />
             </div>
           </template>
         </Popover>

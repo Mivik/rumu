@@ -10,7 +10,7 @@ const emit = defineEmits<{ discard: []; apply: [] }>()
 <template>
   <footer class="flex flex-none items-center justify-end gap-2 border-t border-line-soft px-4 py-3 sm:px-6">
     <button v-if="changed" type="button" class="btn" :disabled="saving" @click="emit('discard')">
-      {{ t('settings.discard') }}
+      {{ t('common.discard') }}
     </button>
     <button type="button" class="btn btn-primary" :disabled="!changed || saving" @click="emit('apply')">
       {{ t('settings.apply') }}

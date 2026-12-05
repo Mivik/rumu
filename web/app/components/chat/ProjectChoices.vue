@@ -12,12 +12,7 @@ const emit = defineEmits<{ pick: [id: string | null] }>()
 </script>
 
 <template>
-  <button
-    type="button"
-    class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-surface-2"
-    :aria-pressed="selected === null"
-    @click="emit('pick', null)"
-  >
+  <button type="button" class="menu-item" :aria-pressed="selected === null" @click="emit('pick', null)">
     <Icon name="ok" :size="13" class="flex-none text-brand" :class="selected === null ? '' : 'invisible'" />
     <span
       class="flex size-[18px] flex-none items-center justify-center rounded-[5px] border border-dashed border-line"
@@ -34,7 +29,7 @@ const emit = defineEmits<{ pick: [id: string | null] }>()
     v-for="p in state.projects"
     :key="p.id"
     type="button"
-    class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-surface-2"
+    class="menu-item"
     :aria-pressed="p.id === selected"
     @click="emit('pick', p.id)"
   >

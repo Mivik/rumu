@@ -26,6 +26,7 @@ import type { Workspace } from '../../lib/types'
 import FolderPicker from '../FolderPicker.vue'
 import ProjectSeal from '../brand/ProjectSeal.vue'
 import CapabilityFields from '../settings/CapabilityFields.vue'
+import FormFooter from '../ui/FormFooter.vue'
 import Icon from '../ui/Icon.vue'
 import Popover from '../ui/Popover.vue'
 
@@ -339,7 +340,7 @@ watch(connected, (up) => up && void refreshSettings(), { immediate: true })
             </button>
             <button
               type="button"
-              class="icon-btn size-6 flex-none text-ink-3 hover:text-danger"
+              class="icon-btn size-6 flex-none"
               :title="t('projects.removeWorkspace')"
               :aria-label="t('projects.removeWorkspace')"
               @click="removeAt(i)"
@@ -393,7 +394,7 @@ watch(connected, (up) => up && void refreshSettings(), { immediate: true })
                   :key="w.name"
                   type="button"
                   role="menuitem"
-                  class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-surface-2"
+                  class="menu-item"
                   @click="addExisting(w.name, close)"
                 >
                   <span class="flex-none font-card text-secondary text-ink-2">{{ w.name }}</span>
@@ -408,43 +409,19 @@ watch(connected, (up) => up && void refreshSettings(), { immediate: true })
       <CapabilityFields v-model:mcp="form.mcp" v-model:skills="form.skills" />
     </div>
 
-    <footer class="flex flex-none flex-col gap-2 border-t border-line-soft px-4 py-3 sm:px-6">
-      <p v-if="error" class="text-meta text-danger">{{ error }}</p>
-      <div v-if="pendingDelete" class="flex items-center gap-3">
-        <Icon name="trash" :size="14" class="flex-none text-danger" />
-        <p class="min-w-0 flex-1 text-meta font-semibold text-ink">
-          {{ t('projects.deletePrompt', { name: project?.name ?? '' }) }}
-        </p>
-        <button type="button" class="btn" @click="pendingDelete = false">
-          {{ t('common.cancel') }}
-        </button>
-        <button type="button" class="btn btn-danger" :disabled="busy" @click="remove">
-          {{ t('projects.deleteConfirm') }}
-        </button>
-      </div>
-      <div v-else class="flex items-center gap-2">
-        <button
-          v-if="project"
-          type="button"
-          class="-ml-2 flex items-center gap-1.5 rounded-control px-2 py-1.5 text-meta font-semibold text-ink-3 transition-colors duration-150 hover:bg-danger-soft hover:text-danger"
-          @click="pendingDelete = true"
-        >
-          <Icon name="trash" :size="14" />
-          {{ t('projects.delete') }}
-        </button>
-        <button v-if="dirty && project" type="button" class="btn ml-auto" @click="reset">
-          {{ t('projects.discard') }}
-        </button>
-        <button
-          type="submit"
-          class="btn btn-primary"
-          :class="{ 'ml-auto': !(dirty && project) }"
-          :disabled="!canSave"
-        >
-          {{ creating ? t('projects.create') : t('projects.save') }}
-        </button>
-      </div>
-    </footer>
+    <FormFooter
+      v-model:confirming="pendingDelete"
+      submit
+      :submit-label="creating ? t('projects.create') : t('common.save')"
+      :can-save="canSave"
+      :busy="busy"
+      :discardable="dirty && !!project"
+      :deletable="!!project"
+      :name="project?.name"
+      :error="error"
+      @discard="reset"
+      @delete="remove"
+    />
   </form>
 </template>
 

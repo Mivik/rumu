@@ -24,6 +24,7 @@ import {
 import type { PresetInfo } from '../../lib/generated/PresetInfo'
 import type { Protocol } from '../../lib/generated/Protocol'
 import type { ProviderInfo } from '../../lib/generated/ProviderInfo'
+import FormFooter from '../ui/FormFooter.vue'
 import Icon from '../ui/Icon.vue'
 import Modal from '../ui/Modal.vue'
 import ModelAliases from './ModelAliases.vue'
@@ -843,43 +844,19 @@ async function refreshModels(): Promise<void> {
       leave-active-class="transition-opacity duration-150 ease-soft"
       leave-to-class="opacity-0"
     >
-      <footer
+      <FormFooter
         v-if="formShown"
-        class="flex flex-none items-center gap-2 border-t border-line-soft px-4 py-3 sm:px-6"
-      >
-        <template v-if="saved">
-          <div v-if="pendingDelete" class="flex items-center gap-2">
-            <button type="button" class="btn" :disabled="busy" @click="pendingDelete = false">
-              {{ t('common.cancel') }}
-            </button>
-            <button type="button" class="btn btn-danger" :disabled="busy" @click="remove">
-              {{ t('settings.deleteProvider', { name: saved.name }) }}
-            </button>
-          </div>
-          <button
-            v-else
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-control border border-danger/30 bg-danger-soft px-2.5 py-1 text-meta font-semibold text-danger transition-colors hover:border-danger/50 hover:bg-danger-soft/70"
-            :title="t('settings.deleteProvider', { name: saved.name })"
-            :disabled="busy"
-            @click="pendingDelete = true"
-          >
-            <Icon name="trash" :size="13" />
-            {{ t('settings.delete') }}
-          </button>
-        </template>
-        <span class="flex-1" />
-        <button v-if="dirty && saved" type="button" class="btn" :disabled="busy" @click="open(saved)">
-          {{ t('settings.discard') }}
-        </button>
-        <button type="button" class="btn btn-primary" :disabled="!canSave" @click="save">
-          <span
-            v-if="busy"
-            class="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-          />
-          {{ isNew ? t('settings.add') : t('settings.save') }}
-        </button>
-      </footer>
+        v-model:confirming="pendingDelete"
+        :submit-label="isNew ? t('settings.add') : t('common.save')"
+        :can-save="canSave"
+        :busy="busy"
+        :discardable="dirty && !!saved"
+        :deletable="!!saved"
+        :name="saved?.name"
+        @save="save"
+        @discard="saved && open(saved)"
+        @delete="remove"
+      />
     </Transition>
 
     <Modal

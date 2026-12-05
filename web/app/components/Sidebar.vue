@@ -436,9 +436,6 @@ function projectOf(s: SessionInfo): Project | null {
 const ROW_CHIP =
   'inline-flex h-[18px] min-w-0 max-w-[10rem] items-center gap-1 rounded-full border border-line-soft pr-1.5 pl-1'
 
-const MENU_ITEM =
-  'flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink'
-
 function toggleMore(group: Group): void {
   const set = unfolded.value
   if (!set.delete(group.key)) set.add(group.key)
@@ -929,7 +926,7 @@ const otherLocale = computed<Locale>(
                       <button
                         type="button"
                         role="menuitem"
-                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        class="menu-item"
                         @click="(close(), beginRename(row.s))"
                       >
                         <Icon name="edit" :size="14" />
@@ -939,7 +936,7 @@ const otherLocale = computed<Locale>(
                         v-if="titledByModel"
                         type="button"
                         role="menuitem"
-                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        class="menu-item"
                         @click="(close(), retitleSession(row.s.id))"
                       >
                         <Icon name="regenerate" :size="14" />
@@ -949,7 +946,7 @@ const otherLocale = computed<Locale>(
                         v-if="!isUnseen(row.s)"
                         type="button"
                         role="menuitem"
-                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        class="menu-item"
                         @click="(close(), markUnread(row.s.id))"
                       >
                         <Icon name="unread" :size="14" />
@@ -958,7 +955,7 @@ const otherLocale = computed<Locale>(
                       <button
                         type="button"
                         role="menuitem"
-                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink"
+                        class="menu-item"
                         @click="(close(), copyAddress(sessionAddress(row.s.id)))"
                       >
                         <Icon name="link" :size="14" />
@@ -967,7 +964,7 @@ const otherLocale = computed<Locale>(
                       <button
                         type="button"
                         role="menuitem"
-                        class="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-danger-soft hover:text-danger focus-visible:bg-danger-soft focus-visible:text-danger"
+                        class="menu-item-danger"
                         @click="askDelete(row.s.id)"
                       >
                         <Icon name="trash" :size="14" />
@@ -1051,8 +1048,8 @@ const otherLocale = computed<Locale>(
             type="button"
             role="menuitemradio"
             :aria-checked="m.name === machines.current"
-            :class="[MENU_ITEM, { 'opacity-55': !m.connected && !!m.name }]"
-            class="disabled:cursor-default"
+            class="menu-item disabled:cursor-default"
+            :class="{ 'opacity-55': !m.connected && !!m.name }"
             :disabled="!m.connected && !!m.name"
             @click="showMachine(m.name, close)"
           >

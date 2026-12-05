@@ -20,6 +20,7 @@ import {
 } from '../../lib/store'
 import { toast } from '../../lib/state/ui'
 import type { LibraryCardDetail } from '../../lib/types'
+import ConfirmPrompt from '../ui/ConfirmPrompt.vue'
 import Icon from '../ui/Icon.vue'
 import Popover from '../ui/Popover.vue'
 import Select from '../ui/Select.vue'
@@ -46,11 +47,6 @@ const emit = defineEmits<{ close: []; moved: [deck: string, path: string] }>()
 
 /** A card or folder name: the path segment rule of the server. */
 const ENTRY_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/
-
-const MENU_ITEM =
-  'flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink'
-const MENU_DANGER =
-  'flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-danger transition-colors duration-150 hover:bg-danger-soft'
 
 function blankForm(): CardForm {
   return { description: '', keywords: [], pinned: false, extra: '', body: '' }
@@ -533,7 +529,7 @@ const draftDiff = computed(() =>
               v-if="!inLibrary"
               type="button"
               role="menuitem"
-              :class="MENU_ITEM"
+              class="menu-item"
               @click="openInLibrary(close)"
             >
               <Icon name="external" :size="14" />
@@ -544,26 +540,21 @@ const draftDiff = computed(() =>
               v-if="!pendingDelete"
               type="button"
               role="menuitem"
-              :class="MENU_DANGER"
+              class="menu-item-danger"
               @click="pendingDelete = true"
             >
               <Icon name="trash" :size="14" />
-              {{ t('library.delete') }}
+              {{ t('common.delete') }}
             </button>
-            <div v-else class="flex max-w-64 flex-col gap-1.5 px-1.5 py-1">
-              <p class="text-secondary text-ink">{{ t('library.deleteCardConfirm', { name: title }) }}</p>
-              <p v-if="detail.linked" class="text-micro leading-relaxed text-danger">
-                {{ t('library.linkedWarning') }}
-              </p>
-              <div class="mt-1 flex justify-end gap-1.5">
-                <button type="button" class="btn" @click="pendingDelete = false">
-                  {{ t('common.cancel') }}
-                </button>
-                <button type="button" class="btn btn-danger" :disabled="deleting" @click="remove(close)">
-                  {{ t('library.delete') }}
-                </button>
-              </div>
-            </div>
+            <ConfirmPrompt
+              v-else
+              :prompt="t('common.deletePrompt', { name: title })"
+              :warning="detail.linked ? t('library.linkedWarning') : undefined"
+              :confirm="t('common.delete')"
+              :busy="deleting"
+              @cancel="pendingDelete = false"
+              @confirm="remove(close)"
+            />
           </template>
         </Popover>
       </template>

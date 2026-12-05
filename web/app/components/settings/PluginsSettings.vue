@@ -13,6 +13,7 @@ import { SWAP } from '../../lib/motion'
 import { editSettings, models } from '../../lib/state/models'
 import { joinArgs, splitArgs } from '../../lib/util'
 import type { PluginInfo } from '../../lib/generated/PluginInfo'
+import FormFooter from '../ui/FormFooter.vue'
 import Icon from '../ui/Icon.vue'
 import Select from '../ui/Select.vue'
 import Switch from '../ui/Switch.vue'
@@ -189,10 +190,10 @@ function statusClass(p: PluginInfo): string {
               autocomplete="off"
               spellcheck="false"
             />
-            <span v-if="form.name.trim() && !nameValid" class="text-meta text-danger">{{
+            <span v-if="form.name.trim() && !nameValid" class="field-hint text-danger">{{
               t('settings.mcpNameInvalid')
             }}</span>
-            <span v-else-if="nameTaken" class="text-meta text-danger">{{ t('settings.mcpNameTaken') }}</span>
+            <span v-else-if="nameTaken" class="field-hint text-danger">{{ t('settings.mcpNameTaken') }}</span>
           </label>
 
           <label class="flex flex-col gap-1.5">
@@ -311,42 +312,19 @@ function statusClass(p: PluginInfo): string {
       leave-active-class="transition-opacity duration-150 ease-soft"
       leave-to-class="opacity-0"
     >
-      <footer
+      <FormFooter
         v-if="editing !== null"
-        class="flex flex-none items-center gap-2 border-t border-line-soft px-4 py-3 sm:px-6"
-      >
-        <template v-if="saved">
-          <div v-if="pendingDelete" class="flex items-center gap-2">
-            <button type="button" class="btn" :disabled="busy" @click="pendingDelete = false">
-              {{ t('common.cancel') }}
-            </button>
-            <button type="button" class="btn btn-danger" :disabled="busy" @click="remove">
-              {{ t('settings.deleteProvider', { name: saved.name }) }}
-            </button>
-          </div>
-          <button
-            v-else
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-control border border-danger/30 bg-danger-soft px-2.5 py-1 text-meta font-semibold text-danger transition-colors hover:border-danger/50 hover:bg-danger-soft/70"
-            :disabled="busy"
-            @click="pendingDelete = true"
-          >
-            <Icon name="trash" :size="13" />
-            {{ t('settings.delete') }}
-          </button>
-        </template>
-        <span class="flex-1" />
-        <button v-if="dirty && saved" type="button" class="btn" :disabled="busy" @click="open(saved)">
-          {{ t('settings.discard') }}
-        </button>
-        <button type="button" class="btn btn-primary" :disabled="!canSave" @click="save">
-          <span
-            v-if="busy"
-            class="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-          />
-          {{ isNew ? t('settings.add') : t('settings.save') }}
-        </button>
-      </footer>
+        v-model:confirming="pendingDelete"
+        :submit-label="isNew ? t('settings.add') : t('common.save')"
+        :can-save="canSave"
+        :busy="busy"
+        :discardable="dirty && !!saved"
+        :deletable="!!saved"
+        :name="saved?.name"
+        @save="save"
+        @discard="saved && open(saved)"
+        @delete="remove"
+      />
     </Transition>
   </div>
 </template>

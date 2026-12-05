@@ -425,6 +425,40 @@
     background: color-mix(in srgb, var(--danger) 88%, var(--ink));
   }
 
+  /* a row of a popover menu; the destructive one is red from the start */
+  .menu-item,
+  .menu-item-danger {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--radius-control);
+    text-align: left;
+    font-size: var(--text-secondary);
+    color: var(--ink-2);
+    transition:
+      background-color 0.15s,
+      color 0.15s;
+  }
+
+  .menu-item:hover,
+  .menu-item:focus-visible {
+    outline: none;
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+
+  .menu-item-danger {
+    color: var(--danger);
+  }
+
+  .menu-item-danger:hover,
+  .menu-item-danger:focus-visible {
+    outline: none;
+    background: var(--danger-soft);
+  }
+
   /* form field label and hint (cat settings and other dialogs) */
   .field-label {
     font-size: var(--text-micro);

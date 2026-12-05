@@ -87,7 +87,7 @@ function firstLine(text: string): string {
             {{ t('common.cancel') }}
           </button>
           <button type="button" class="btn btn-danger" :disabled="!!busy" @click="remove(repo.name)">
-            {{ t('settings.delete') }}
+            {{ t('common.delete') }}
           </button>
         </template>
         <template v-else>
@@ -104,8 +104,8 @@ function firstLine(text: string): string {
           <button
             type="button"
             class="icon-btn size-7 flex-none"
-            :title="t('settings.delete')"
-            :aria-label="t('settings.delete')"
+            :title="t('common.delete')"
+            :aria-label="t('common.delete')"
             :disabled="!!busy"
             @click="pendingDelete = repo.name"
           >

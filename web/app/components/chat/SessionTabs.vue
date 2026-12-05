@@ -39,9 +39,6 @@ const open = computed(() =>
 
 const current = computed(() => (state.page ? null : state.sessionId))
 
-const MENU_ITEM =
-  'flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-visible:bg-surface-2 focus-visible:text-ink'
-
 function onKey(e: KeyboardEvent): void {
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !layout.wide) return
   if (e.code === 'KeyW' && state.sessionId) {
@@ -101,21 +98,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             v-if="!isUnseen(s)"
             type="button"
             role="menuitem"
-            :class="MENU_ITEM"
+            class="menu-item"
             @click="(close(), markUnread(s.id))"
           >
             {{ t('chat.tabs.markUnread') }}
           </button>
-          <button type="button" role="menuitem" :class="MENU_ITEM" @click="(close(), closeTab(s.id))">
+          <button type="button" role="menuitem" class="menu-item" @click="(close(), closeTab(s.id))">
             {{ t('chat.tabs.close') }}
           </button>
-          <button type="button" role="menuitem" :class="MENU_ITEM" @click="(close(), closeOtherTabs(s.id))">
+          <button type="button" role="menuitem" class="menu-item" @click="(close(), closeOtherTabs(s.id))">
             {{ t('chat.tabs.closeOthers') }}
           </button>
           <button
             type="button"
             role="menuitem"
-            :class="MENU_ITEM"
+            class="menu-item"
             @click="(close(), closeSettledTabs(sessions))"
           >
             {{ t('chat.tabs.closeSettled') }}

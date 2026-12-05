@@ -5,7 +5,7 @@
 // servers, skills, who may ask it and, last, the decks it mounts. Saves go through
 // `assistant.upsert` / `assistant.delete`; `assistant.set_default` picks the
 // one sessions run as by default.
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { t } from '../../i18n'
 import { rumu } from '../../lib/api'
 import { CAT_SHAPE_MAX, assistantCat, assistantTone, randomCat } from '../../lib/assistantFace'
@@ -28,6 +28,7 @@ import { copyText } from '../../lib/util'
 import AssistantAvatar from '../brand/AssistantAvatar.vue'
 import CapabilityFields from '../settings/CapabilityFields.vue'
 import ModelField from '../settings/ModelField.vue'
+import FormFooter from '../ui/FormFooter.vue'
 import Icon from '../ui/Icon.vue'
 import Select from '../ui/Select.vue'
 import type { SelectOption } from '../ui/Select.vue'
@@ -330,21 +331,10 @@ function toggle(list: string[], value: string): void {
   else list.push(value)
 }
 
-function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && pendingDelete.value) {
-    e.stopPropagation()
-    pendingDelete.value = false
-  }
-}
-
 // The form follows the open assistant, once the list names it.
 watch([isNew, () => current.value?.id], reset, { immediate: true })
 // A page booted from its address mounts before the socket is up.
 watch(connected, (up) => up && void load(), { immediate: true })
-
-onMounted(() => window.addEventListener('keydown', onKey, true))
-
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 </script>
 
 <template>
@@ -644,53 +634,31 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
       </div>
     </div>
 
-    <footer v-if="!loadError" class="flex-none border-t border-line-soft py-3">
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 sm:px-6">
-        <p v-if="saveError" class="text-meta text-danger">{{ saveError }}</p>
-        <div v-if="pendingDelete" class="flex items-center gap-3">
-          <Icon name="trash" :size="14" class="flex-none text-danger" />
-          <p class="min-w-0 flex-1 text-meta font-semibold text-ink">
-            {{ t('assistants.deletePrompt', { name: form.name }) }}
-          </p>
-          <button type="button" class="btn" @click="pendingDelete = false">
-            {{ t('common.cancel') }}
-          </button>
-          <button type="button" class="btn btn-danger" :disabled="deleting" @click="remove">
-            {{ t('assistants.deleteConfirm') }}
-          </button>
-        </div>
-        <div v-else class="flex flex-wrap items-center gap-2">
-          <button
-            v-if="canDelete"
-            type="button"
-            class="-ml-2 flex items-center gap-1.5 rounded-control px-2 py-1.5 text-meta font-semibold text-ink-3 transition-colors duration-150 hover:bg-danger-soft hover:text-danger"
-            @click="pendingDelete = true"
-          >
-            <Icon name="trash" :size="14" />
-            {{ t('assistants.delete') }}
-          </button>
-          <button
-            v-if="!isNew && !isDefault"
-            type="button"
-            class="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-meta font-semibold text-ink-3 transition-colors duration-150 hover:bg-surface-2 hover:text-ink"
-            @click="makeDefault"
-          >
-            {{ t('assistants.makeDefault') }}
-          </button>
-          <button v-if="dirty && !isNew" type="button" class="btn ml-auto" @click="discard">
-            {{ t('assistants.discard') }}
-          </button>
-          <button
-            type="submit"
-            class="btn btn-primary"
-            :class="{ 'ml-auto': !dirty || isNew }"
-            :disabled="!canSave"
-          >
-            {{ isNew ? t('assistants.create') : t('assistants.save') }}
-          </button>
-        </div>
-      </div>
-    </footer>
+    <FormFooter
+      v-if="!loadError"
+      v-model:confirming="pendingDelete"
+      submit
+      inner-class="mx-auto w-full max-w-3xl"
+      :submit-label="isNew ? t('assistants.create') : t('common.save')"
+      :can-save="canSave"
+      :busy="saving || deleting"
+      :discardable="dirty && !isNew"
+      :deletable="canDelete"
+      :name="form.name"
+      :error="saveError"
+      @discard="discard"
+      @delete="remove"
+    >
+      <button
+        v-if="!isNew && !isDefault"
+        type="button"
+        class="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-meta font-semibold text-ink-3 transition-colors duration-150 hover:bg-surface-2 hover:text-ink"
+        :class="{ '-ml-2': !canDelete }"
+        @click="makeDefault"
+      >
+        {{ t('assistants.makeDefault') }}
+      </button>
+    </FormFooter>
   </form>
 </template>
 

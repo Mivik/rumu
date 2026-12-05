@@ -10,6 +10,7 @@ import { replacePage } from '../../lib/router'
 import { deleteWorkspace, saveWorkspace, state } from '../../lib/store'
 import type { Workspace } from '../../lib/types'
 import FolderPicker from '../FolderPicker.vue'
+import FormFooter from '../ui/FormFooter.vue'
 import Icon from '../ui/Icon.vue'
 
 interface Form {
@@ -237,44 +238,18 @@ watch([isNew, () => current.value?.name], reset, { immediate: true })
       </label>
     </div>
 
-    <footer class="flex flex-none flex-col gap-2 border-t border-line-soft px-4 py-3 sm:px-6">
-      <p v-if="error" class="text-meta text-danger">{{ error }}</p>
-      <div v-if="pendingDelete" class="flex items-center gap-3">
-        <Icon name="trash" :size="14" class="flex-none text-danger" />
-        <div class="flex min-w-0 flex-1 flex-col">
-          <p class="text-meta font-semibold text-ink">
-            {{ t('workspaces.deletePrompt', { name: editing }) }}
-          </p>
-        </div>
-        <button type="button" class="btn" @click="pendingDelete = false">
-          {{ t('common.cancel') }}
-        </button>
-        <button type="button" class="btn btn-danger" :disabled="busy" @click="remove">
-          {{ t('workspaces.deleteConfirm') }}
-        </button>
-      </div>
-      <div v-else class="flex items-center gap-2">
-        <button
-          v-if="!isNew"
-          type="button"
-          class="-ml-2 flex items-center gap-1.5 rounded-control px-2 py-1.5 text-meta font-semibold text-ink-3 transition-colors duration-150 hover:bg-danger-soft hover:text-danger"
-          @click="pendingDelete = true"
-        >
-          <Icon name="trash" :size="14" />
-          {{ t('workspaces.delete') }}
-        </button>
-        <button v-if="dirty && !isNew" type="button" class="btn ml-auto" @click="reset">
-          {{ t('workspaces.discard') }}
-        </button>
-        <button
-          type="submit"
-          class="btn btn-primary"
-          :class="{ 'ml-auto': !dirty || isNew }"
-          :disabled="!canSave"
-        >
-          {{ isNew ? t('workspaces.create') : t('workspaces.save') }}
-        </button>
-      </div>
-    </footer>
+    <FormFooter
+      v-model:confirming="pendingDelete"
+      submit
+      :submit-label="isNew ? t('workspaces.create') : t('common.save')"
+      :can-save="canSave"
+      :busy="busy"
+      :discardable="dirty && !isNew"
+      :deletable="!isNew"
+      :name="editing"
+      :error="error"
+      @discard="reset"
+      @delete="remove"
+    />
   </form>
 </template>

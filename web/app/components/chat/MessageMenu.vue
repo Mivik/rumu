@@ -11,9 +11,6 @@ import Popover from '../ui/Popover.vue'
 /** `fold`: offer to fold the main line above the message. */
 const props = defineProps<{ from: string; to?: string; fold?: boolean }>()
 
-const MENU_ITEM =
-  'flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-secondary text-ink-2 transition-colors duration-150 hover:bg-surface-2 hover:text-ink'
-
 function copy(close: () => void): void {
   close()
   void copyAddress(nodeAddress(props.from, props.to))
@@ -36,7 +33,7 @@ function copy(close: () => void): void {
       </button>
     </template>
     <template #default="{ close }">
-      <button type="button" role="menuitem" :class="MENU_ITEM" @click="copy(close)">
+      <button type="button" role="menuitem" class="menu-item" @click="copy(close)">
         <Icon name="link" :size="14" />
         {{ t('chat.message.copyAddress') }}
       </button>
@@ -44,7 +41,7 @@ function copy(close: () => void): void {
         v-if="fold"
         type="button"
         role="menuitem"
-        :class="MENU_ITEM"
+        class="menu-item"
         @click="(close(), foldAbove(props.from))"
       >
         <Icon name="fold-up" :size="14" />
