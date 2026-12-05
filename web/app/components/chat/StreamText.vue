@@ -10,6 +10,9 @@ import { assetsVersion, fenceClosed, renderMarkdown } from '../../lib/markdown'
 import { imagesOnPath, pathImage } from '../../lib/artifacts'
 import { isWidgetFence } from '../../lib/widgets'
 
+/** `caret`: the breathing dot at the text's end, while the text is the
+ *  turn's frontier (a tool call it moved on to carries the dot instead). */
+const props = withDefaults(defineProps<{ caret?: boolean }>(), { caret: true })
 const view = useBranchView()
 const el = ref<HTMLElement | null>(null)
 
@@ -129,5 +132,5 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="el" class="md streaming-caret" />
+  <div ref="el" class="md" :class="{ 'streaming-caret': props.caret }" />
 </template>

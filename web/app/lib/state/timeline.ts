@@ -95,10 +95,11 @@ export interface ActivityRecall {
 }
 /** The live turn's calls still waiting on their result, each with the
  *  assistant node that made it (its `at` is when the call started) and the
- *  calls a `code` script made through it so far. */
+ *  calls a `code` script made through it so far. A call the model is still
+ *  writing has no node yet: its arguments are in the stream buffer. */
 export interface ActivityRunning {
   kind: 'running'
-  calls: { call: ToolCall; assistant: Node; invokes: ToolRowInfo[] }[]
+  calls: { call: ToolCall; assistant: Node | null; invokes: ToolRowInfo[] }[]
 }
 export type ActivityStep =
   ActivityThought | ActivityTools | ActivityCatalog | ActivityRecall | ActivityRunning
@@ -403,6 +404,17 @@ export function buildTimeline(nodes: Node[], calls: CallsOnPath, branch: BranchI
   }
   if (live && delta?.hasReasoning) pushActivity(live, { kind: 'thought', node: null, streaming: true })
   if (live && delta?.hasText) live.items.push({ kind: 'text', node: null, streaming: true })
+  // The calls the model is writing: their arguments stream into the rows.
+  if (live && delta?.calls.length) {
+    pushActivity(live, {
+      kind: 'running',
+      calls: delta.calls.map((c) => ({
+        call: { call_id: c.id, name: c.name, args: {} },
+        assistant: null,
+        invokes: [],
+      })),
+    })
+  }
   if (compacting && out.length) out.push({ kind: 'compacting', ...compacting })
   // No user prompt on the path yet (a brand-new session mid-request):
   // nothing to hang the group under, so leave the timeline alone.

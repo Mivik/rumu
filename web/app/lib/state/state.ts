@@ -4,6 +4,7 @@
 import { reactive } from 'vue'
 import type { PageRoute, SessionView, StatsRange } from '../router'
 import type {
+  StreamedCall,
   Artifact,
   Branch,
   BranchId,
@@ -83,6 +84,10 @@ export interface DeltaBuffer {
   reasoningLen: number
   /** Rough tokens streamed so far (the text above keeps only its tail). */
   tokens: number
+  /** Tool calls whose arguments are streaming, in the order they started.
+   *  The timeline reads only their ids and names; the running rows read
+   *  the arguments. */
+  calls: StreamedCall[]
   /** Deltas of a stream joined midway, kept until the `session.tree`
    *  snapshot supplies its start (see `mergeLive`). */
   early?: LlmDeltaPush[]

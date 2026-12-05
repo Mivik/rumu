@@ -133,7 +133,8 @@ const spanMs = computed(() => {
         if (r.assistant) spans.push(spanOf(r.assistant, 'caller'))
       }
     }
-    if (s.kind === 'running') for (const c of s.calls) spans.push(spanOf(c.assistant, 'caller'))
+    if (s.kind === 'running')
+      for (const c of s.calls) if (c.assistant) spans.push(spanOf(c.assistant, 'caller'))
   }
   if (!spans.length) return 0
   const start = Math.min(...spans.map((s) => s[0]))
@@ -168,7 +169,9 @@ const agents = computed(() => ran.value.filter((v) => v.name === 'agent'))
  *  rows. A running script's are the sub-agents it forked whose call has not
  *  returned yet (an inner call has no node before its result). */
 const runningAgents = computed<ToolCall[]>(() =>
-  (running.value?.calls ?? []).flatMap(({ call, invokes }) => {
+  (running.value?.calls ?? []).flatMap(({ call, assistant, invokes }) => {
+    // one the model is still writing is a row until it lands
+    if (!assistant) return []
     if (call.name === 'agent') return [call]
     const branch = branchView.branch.value
     if (call.name !== 'code' || !branch) return []

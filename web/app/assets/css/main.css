@@ -1750,6 +1750,15 @@
     --dot-live: var(--pine);
   }
 
+  /* a tool call the model is still writing: the tool's color, a quicker
+   * beat */
+  .dot-live.dot-draft {
+    --dot-live: var(--tool);
+  }
+  .dot-live.dot-draft::after {
+    animation-duration: 0.8s;
+  }
+
   /* bars that grow in from the left (width comes from an inline style;
    * --i staggers them) */
   .bar-grow {

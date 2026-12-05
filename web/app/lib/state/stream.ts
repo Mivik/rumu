@@ -15,6 +15,20 @@ function unseen(chunk: string | undefined, at: number | undefined, len: number):
 
 function fold(buf: DeltaBuffer, p: LlmDeltaPush): void {
   buf.seq = p.seq
+  if (p.call !== undefined) {
+    let call = buf.calls.find((c) => c.id === p.call)
+    if (!call) {
+      call = { id: p.call, name: p.name ?? '', args: '' }
+      buf.calls.push(call)
+    }
+    const args = unseen(p.args, p.at, call.args.length)
+    if (buf.reasonStart !== undefined && buf.reasonMs === undefined) {
+      buf.reasonMs = Date.now() - buf.reasonStart
+    }
+    buf.tokens += textTokens(args)
+    call.args += args
+    return
+  }
   const reasoning = unseen(p.reasoning, p.at, buf.reasoningLen)
   const text = unseen(p.text, p.at, buf.textLen)
   buf.tokens += textTokens(reasoning) + textTokens(text)
@@ -50,6 +64,7 @@ export function applyDelta(p: LlmDeltaPush): void {
       textLen: 0,
       reasoningLen: 0,
       tokens: 0,
+      calls: [],
     }
     if ((p.from ?? p.seq) > 1) buf.early = []
     state.deltas[p.branch] = buf
@@ -69,7 +84,9 @@ function fromSnapshot(live: LiveTurn, early: LlmDeltaPush[]): DeltaBuffer {
     textLen: live.text.length,
     reasoningLen: live.reasoning.length,
     tokens: textTokens(live.reasoning) + textTokens(live.text),
+    calls: (live.calls ?? []).map((c) => ({ ...c })),
   }
+  for (const c of buf.calls) buf.tokens += textTokens(c.args)
   // The thinking clock restarts at the join; a reply already under way
   // means thinking ended at some unknown time before it.
   if (live.reasoning) buf.reasonStart = Date.now()

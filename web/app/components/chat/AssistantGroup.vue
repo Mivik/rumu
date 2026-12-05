@@ -58,11 +58,11 @@ const hasBody = computed(() => props.group.items.length > 0 || props.group.assis
 const cat = computed(() => (state.session ? catOf(state.assistants, state.session.assistant) : undefined))
 
 /** Live: waiting on the model (nothing streamed yet), thinking (reasoning
- * streams) or working (answer text streams). */
+ * streams) or working (answer text or a call's arguments stream). */
 const catState = computed<CatState>(() => {
   if (!props.live) return 'idle'
   const d = activeDelta.value
-  return d?.text ? 'working' : d?.reasoning ? 'thinking' : 'waiting'
+  return d?.text || d?.calls.length ? 'working' : d?.reasoning ? 'thinking' : 'waiting'
 })
 
 /** The live turn has calls still waiting on their result (the trailing
@@ -240,7 +240,7 @@ const bare = computed(() => !items.value.length && !props.group.assistants.lengt
         <Icon name="brain" :size="12" />
         <span>{{ t('chat.assistant.reasoningReset') }}</span>
       </div>
-      <StreamText v-else-if="item.streaming" v-enter="'enter-fade'" />
+      <StreamText v-else-if="item.streaming" v-enter="'enter-fade'" :caret="i === items.length - 1" />
       <ReplyText v-else-if="item.node" :node="item.node" />
     </template>
 

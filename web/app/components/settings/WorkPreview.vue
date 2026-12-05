@@ -36,6 +36,7 @@ const delta = computed<DeltaBuffer | null>(() =>
         textLen: 0,
         reasoningLen: 0,
         tokens: 0,
+        calls: [],
       }
     : null,
 )

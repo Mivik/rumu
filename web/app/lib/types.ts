@@ -240,6 +240,18 @@ export interface LlmDeltaPush {
   from?: number
   /** Where the chunk starts in its stream (UTF-16 units, as `length`). */
   at?: number
+  /** A tool call's arguments: the call, its tool and the next piece of
+   *  its raw JSON (empty when the call has just started). */
+  call?: string
+  name?: string
+  args?: string
+}
+
+/** A tool call whose arguments are streaming: raw JSON, unfinished. */
+export interface StreamedCall {
+  id: string
+  name: string
+  args: string
 }
 
 /** What a running branch's model call has streamed so far. */
@@ -250,6 +262,8 @@ export interface LiveTurn {
   seq: number
   /** The compaction under way on the branch (older servers send none). */
   compacting?: { before: number; elapsed: number }
+  /** Tool calls whose arguments are streaming (older servers send none). */
+  calls?: StreamedCall[]
 }
 
 export interface BranchUpdatedPush {

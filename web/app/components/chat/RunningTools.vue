@@ -17,6 +17,9 @@ const opened = reactive(new Set<string>())
 // other call its args and output; a sub-agent's chip opens its transcript
 // beside the chat. A running `code` row shows its script's calls so far,
 // the same list it keeps once it ends.
+// A call the model is still writing has a row already: its arguments fill
+// in as they stream, its dot breathes in the tool's color, and it keeps the
+// row (same key) once the call lands and runs.
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { t } from '../../i18n'
 import type { ActivityRunning } from '../../lib/store'
@@ -24,6 +27,7 @@ import { findAgentChild, openAgentView, state, useBranchView } from '../../lib/s
 import { argsOf, bashExtraArgs, bashTimeout, displayCall } from '../../lib/toolrows'
 import { vFollow } from '../../lib/motion'
 import { argSummary, fmtThought, shortId } from '../../lib/util'
+import { partialJson } from '../../lib/partialJson'
 import { toolIcon } from '../../lib/toolIcon'
 import Icon from '../ui/Icon.vue'
 import Chip from '../ui/Chip.vue'
@@ -42,25 +46,32 @@ onBeforeUnmount(() => clearInterval(timer))
 
 const rows = computed(() => {
   const branch = view.branch.value
+  const streamed = branch ? state.deltas[branch]?.calls : undefined
   return props.step.calls.map(({ call: raw, assistant, invokes }) => {
+    const draft = !assistant
+    if (draft) {
+      const text = streamed?.find((c) => c.id === raw.call_id)?.args ?? ''
+      raw = { ...raw, args: partialJson(text) ?? {} }
+    }
     const call = displayCall(raw)
     const args = argsOf(call)
     const progress = branch ? state.toolProgress[`${branch}:${call.call_id}`] : undefined
     // the call starts when the step that made it lands
-    const start = Math.min(assistant.at, now.value)
+    const start = Math.min(assistant?.at ?? now.value, now.value)
     const quietFor = now.value - Math.max(start, progress?.at ?? 0)
-    const child = call.name === 'agent' ? findAgentChild(call.call_id) : null
-    const timeout = call.name === 'bash' ? bashTimeout(args) : null
+    const child = call.name === 'agent' && !draft ? findAgentChild(call.call_id) : null
+    const timeout = call.name === 'bash' && !draft ? bashTimeout(args) : null
     return {
       call,
       args,
+      draft,
       child,
       invokes,
       open: opened.has(call.call_id),
       description: typeof args?.description === 'string' ? args.description.trim() : '',
       target: argSummary(call),
       progress: progress?.text ?? '',
-      elapsed: fmtThought(now.value - start),
+      elapsed: draft ? '' : fmtThought(now.value - start),
       extra: bashExtraArgs(args),
       timeout: timeout === null ? null : fmtThought(timeout * 1000),
       stalled: quietFor >= STALL_MS ? fmtThought(quietFor) : null,
@@ -110,7 +121,9 @@ function tail(text: string): string {
         <span class="flex h-4 flex-none items-center">
           <span
             class="dot-live size-1.5 rounded-full"
-            :class="r.stalled ? 'bg-warn [--dot-live:var(--warn)]' : 'bg-brand'"
+            :class="
+              r.draft ? 'dot-draft bg-tool' : r.stalled ? 'bg-warn [--dot-live:var(--warn)]' : 'bg-brand'
+            "
           />
         </span>
         <span class="flex h-4 flex-none items-center">
@@ -138,6 +151,7 @@ function tail(text: string): string {
             {{ t('tools.row.openSubAgent') }}
           </Chip>
           <span
+            v-if="!r.draft"
             class="text-micro tabular-nums"
             :class="r.stalled ? 'text-warn' : 'text-ink-3'"
             :title="t('common.running')"
@@ -183,7 +197,7 @@ function tail(text: string): string {
         tail(r.progress)
       }}</pre>
       <CodeCalls
-        v-if="r.call.name === 'code' && view.branch.value"
+        v-if="r.call.name === 'code' && !r.draft && view.branch.value"
         class="mr-2.5 mb-2 ml-[30px]"
         :invokes="r.invokes"
         :live="{ branch: view.branch.value, callId: r.call.call_id, now }"
