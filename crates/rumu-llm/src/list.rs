@@ -11,6 +11,7 @@ use crate::api_root;
 /// fails is skipped; only when all fail is it an error (the first one's).
 pub async fn list_models(endpoints: &crate::Endpoints, key: &str) -> Result<Vec<String>, String> {
     let http = reqwest::Client::builder()
+        .user_agent(crate::USER_AGENT)
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;

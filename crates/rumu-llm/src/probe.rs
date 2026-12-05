@@ -33,6 +33,7 @@ enum Answer {
 /// The endpoints `url` serves, asked with `key`.
 pub async fn probe(url: &str, key: &str) -> Probe {
     let Ok(http) = reqwest::Client::builder()
+        .user_agent(crate::USER_AGENT)
         .timeout(Duration::from_secs(10))
         .build()
     else {

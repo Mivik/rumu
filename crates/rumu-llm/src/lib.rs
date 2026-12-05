@@ -68,6 +68,9 @@ pub use probe::{Probe, probe};
 /// passed through anyway (`thinking_mismatch_allowed`, which is not a reset).
 const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
+/// The `User-Agent` of every request to a provider.
+const USER_AGENT: &str = concat!("rumu/", env!("CARGO_PKG_VERSION"));
+
 /// The genai adapter. Its providers, aliases and roles come from the
 /// settings and can be replaced while running: a request uses the
 /// configuration it started with.
@@ -300,7 +303,12 @@ fn client(
         t.auth = AuthData::from_single(key.clone());
         Ok(t)
     };
+    let headers = reqwest::header::HeaderMap::from_iter([(
+        reqwest::header::USER_AGENT,
+        reqwest::header::HeaderValue::from_static(USER_AGENT),
+    )]);
     Client::builder()
+        .with_web_config(genai::WebConfig::default().with_default_headers(headers))
         .with_service_target_resolver_fn(resolver)
         .build()
         .map_err(|e| LlmError::Client(e.to_string()))
