@@ -82,6 +82,8 @@
     "openSessions": "Open sessions",
     "running": "running…",
     "queued": "queued",
+    "sendNow": "Send now",
+    "sendNowTitle": "Move running commands to the background and deliver this message now",
     "takeBack": "Take back to edit (↑)",
     "project": "Project",
     "moveProject": "Move to another project"

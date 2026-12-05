@@ -115,6 +115,9 @@ const SILENCE_LINES: usize = 10;
 const SILENCE_CHARS: usize = 2_000;
 /// How much of a moved call's output so far its result shows.
 const MOVED_OUTPUT_CHARS: usize = 10_000;
+/// How long a call that starts after the user moved its batch to the
+/// background may run before it moves too: a quick one just finishes.
+const MOVE_GRACE: Duration = Duration::from_secs(2);
 
 /// The foreground limit of a background-capable tool's call: its `timeout`
 /// argument in seconds (capped), else [`FOREGROUND_TIMEOUT`] when `default`.
@@ -471,28 +474,58 @@ impl Kernel {
     ) -> Option<ToolOutput> {
         let failed =
             |e: rumu_core::Error| ToolOutput::err(format!("tool `{}` failed: {e}", call.name));
-        let after = loop {
+        let started = Instant::now();
+        // Only a call that can move listens for the user moving it; one that
+        // starts after they did gets a moment to finish first.
+        let moves = call
+            .handoff
+            .is_some()
+            .then(|| self.move_token(&call.branch));
+        let late = moves.as_ref().is_some_and(CancellationToken::is_cancelled);
+        let mut moves = moves.as_ref();
+        let by_user = loop {
             let deadline = async {
                 match limit {
                     Some(limit) => tokio::time::sleep(limit).await,
                     None => std::future::pending().await,
                 }
             };
-            tokio::select! {
+            let moved = async {
+                match moves {
+                    Some(moves) => {
+                        moves.cancelled().await;
+                        if late {
+                            tokio::time::sleep(MOVE_GRACE).await;
+                        }
+                    }
+                    None => std::future::pending().await,
+                }
+            };
+            let by_user = tokio::select! {
                 // Abort wins even if the tool future is also ready (an
                 // internal call cancelled by the same token), and a call that
                 // ends right at its deadline is done, not moved.
                 biased;
                 _ = token.cancelled() => return None,
                 r = &mut work => return Some(r.unwrap_or_else(failed)),
-                () = deadline => {}
-            }
+                () = deadline => false,
+                () = moved => true,
+            };
             if !self.awaits_decision(&call.branch, &call.call_id) {
-                break limit.unwrap_or_default();
+                break by_user;
             }
+            // Waiting on the user: the decision has its own clock, and a
+            // move asked meanwhile is dropped rather than spun on.
             limit = None;
+            if by_user {
+                moves = None;
+            }
         };
-        let secs = after.as_secs_f64();
+        let secs = if by_user {
+            started.elapsed().as_secs_f64().round()
+        } else {
+            limit.unwrap_or_default().as_secs_f64()
+        };
         let kind = TaskKind::Tool {
             name: call.name.clone(),
             args_summary: call.summary.clone(),
@@ -521,15 +554,63 @@ impl Kernel {
         };
         let so_far = handoff.switch(self, &id);
         self.spawn_tool_work(id.clone(), task_token, work);
-        let mut text = format!(
-            "still running after {secs}s, so it moved to the background as task {id} ({label}) — {}",
-            follow(&id)
-        );
+        let mut text = if !by_user {
+            format!(
+                "still running after {secs}s, so it moved to the background as task {id} ({label}) — {}",
+                follow(&id)
+            )
+        } else {
+            let why = if self.has_queued_prompt(&call.branch) {
+                " so that their message reaches you now"
+            } else {
+                ""
+            };
+            format!(
+                "the user moved it to the background after {secs}s as task {id} ({label}){why}; \
+                 it was not interrupted — {}",
+                follow(&id)
+            )
+        };
         if !so_far.is_empty() {
             text.push_str("\noutput so far:\n");
             text.push_str(&last_chars(&so_far, MOVED_OUTPUT_CHARS));
         }
         Some(ToolOutput::ok(text))
+    }
+
+    /// The token `branch`'s current tool batch watches for the user moving
+    /// its foreground calls to the background.
+    fn move_token(&self, branch: &BranchId) -> CancellationToken {
+        let mut inner = self.inner.lock().unwrap();
+        inner.moves.entry(branch.clone()).or_default().clone()
+    }
+
+    /// The user's move of `branch`'s foreground calls to the background
+    /// (`branch.background`): each model call of a background-capable tool
+    /// running now moves at once, one starting later in the same tool batch
+    /// after [`MOVE_GRACE`]. Asked while the model is still writing, it holds
+    /// for the batch that follows. A call waiting on a decision stays. A
+    /// no-op when no loop runs on the branch.
+    pub fn move_to_background(&self, branch: &BranchId) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.running.contains_key(branch) {
+            inner.moves.entry(branch.clone()).or_default().cancel();
+        }
+    }
+
+    /// The end of a tool batch on `branch`: a move asked during it is spent
+    /// (`end_loop` drops it too).
+    pub(crate) fn end_moves(&self, branch: &BranchId) {
+        self.inner.lock().unwrap().moves.remove(branch);
+    }
+
+    /// Does a steering prompt of the user's wait on `branch`?
+    fn has_queued_prompt(&self, branch: &BranchId) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .queue
+            .get(branch)
+            .is_some_and(|q| q.iter().any(|q| q.prompt))
     }
 
     /// Is a decision of this call waiting on the user?

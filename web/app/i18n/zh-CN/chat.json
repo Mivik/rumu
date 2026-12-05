@@ -82,6 +82,8 @@
     "openSessions": "打开会话列表",
     "running": "运行中…",
     "queued": "排队中",
+    "sendNow": "立即发送",
+    "sendNowTitle": "将运行中的命令转入后台，立即送达这条消息",
     "takeBack": "撤回到输入框（↑）",
     "project": "项目",
     "moveProject": "移到其他项目"

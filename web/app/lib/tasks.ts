@@ -38,10 +38,11 @@ export function taskStatusIcon(status: TaskStatus): string {
 }
 
 /** The task id of a background call's result: `started task t-1a2b3c4d (…)`,
- * or `still running after 60s, so it moved to the background as task t-1a2b3c4d (…)`. */
+ * `still running after 60s, so it moved to the background as task t-1a2b3c4d (…)`
+ * or `the user moved it to the background after 12s as task t-1a2b3c4d (…)`. */
 export function taskIdOf(output: string): string | null {
   return (
-    /^(?:started task|still running after [\d.]+s, so it moved to the background as task) (t-[0-9a-f]{8})/.exec(
+    /^(?:started task|still running after [\d.]+s, so it moved to the background as task|the user moved it to the background after [\d.]+s as task) (t-[0-9a-f]{8})/.exec(
       output,
     )?.[1] ?? null
   )

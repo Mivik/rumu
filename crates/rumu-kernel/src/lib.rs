@@ -183,6 +183,10 @@ pub(crate) struct Inner {
     pub streaming: HashMap<BranchId, Streamed>,
     /// The compaction under way per branch: its size before and its start.
     pub compacting: HashMap<BranchId, (u64, std::time::Instant)>,
+    /// Per branch with a tool batch under way: cancelled when the user moves
+    /// its foreground calls to the background ([`Kernel::move_to_background`]);
+    /// dropped when the batch ends.
+    pub moves: HashMap<BranchId, CancellationToken>,
     pub queue: HashMap<BranchId, Vec<Queued>>,
     /// Wake items queued but not yet seen by an LLM call.
     pub wake_pending: HashMap<BranchId, WakePending>,
@@ -223,6 +227,7 @@ impl Default for Inner {
             running: HashMap::new(),
             streaming: HashMap::new(),
             compacting: HashMap::new(),
+            moves: HashMap::new(),
             queue: HashMap::new(),
             wake_pending: HashMap::new(),
             inner_seq: HashMap::new(),
@@ -1322,6 +1327,7 @@ impl Kernel {
             let mut inner = self.inner.lock().unwrap();
             inner.running.remove(branch);
             inner.streaming.remove(branch);
+            inner.moves.remove(branch);
             inner.wake_pending.get(branch).is_some_and(|p| p.active)
         };
         self.signal_tasks();

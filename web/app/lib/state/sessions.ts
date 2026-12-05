@@ -694,6 +694,19 @@ export async function stopTurn(branch = state.mainBranch): Promise<Content[]> {
   }
 }
 
+/** `branch.background`: move the branch's running bash / invoke calls to
+ *  the background, its reply going on — a queued message then reaches the
+ *  model without waiting them out (asked while the model is still writing,
+ *  it holds for the calls it is about to make). */
+export async function moveToBackground(branch = state.mainBranch): Promise<void> {
+  if (!branch) return
+  try {
+    await rumu.request('branch.background', { branch })
+  } catch (err) {
+    toast('error', t('errors.moveToBackground'), (err as Error).message)
+  }
+}
+
 /** `task.kill_all`: cancel every background task the branch (or a sub-agent
  *  below it) started, leaving its reply running — the task tab's "stop all". */
 export async function stopAllTasks(branch = state.mainBranch): Promise<void> {

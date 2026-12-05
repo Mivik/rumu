@@ -141,6 +141,7 @@ export {
   refreshTasks,
   sendPrompt,
   startSessionIn,
+  moveToBackground,
   stopAllTasks,
   stopTurn,
   takeBackPrompt,

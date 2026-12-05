@@ -5014,6 +5014,82 @@ async fn foreground_call_moves_to_the_background_at_its_timeout() {
     assert_eq!(done["method"], "turn.done");
 }
 
+/// The user moving a branch's foreground calls to the background: the one
+/// running moves at once (its result says a message is waiting), a quick one
+/// later in the batch just finishes, a slow one moves after the grace; the
+/// steering prompt reaches the next LLM call of the same turn.
+#[tokio::test]
+async fn user_moves_foreground_calls_to_the_background() {
+    let plugin = Arc::new(background_plugin(
+        "bg",
+        &["bgwork"],
+        vec![],
+        noop_hooks(),
+        noop_tools(),
+    ));
+    let (kernel, llm, session, branch) = setup(
+        vec![plugin],
+        vec![
+            LlmResponse::calls(vec![
+                ToolCall::new("slow", "bgwork", json!({ "ms": 3000, "timeout": 30 })),
+                ToolCall::new("quick", "bgwork", json!({ "ms": 10 })),
+                ToolCall::new("late", "bgwork", json!({ "ms": 3000 })),
+            ]),
+            LlmResponse::text("read it"),
+            LlmResponse::text("woken"),
+            LlmResponse::text("woken"),
+        ],
+    )
+    .await;
+    let mut rx = kernel.tap_pushes();
+
+    kernel.prompt(&branch, "go").await.unwrap();
+    wait_push(
+        &mut rx,
+        |v| v["method"] == "node.appended" && v["params"]["node"]["body"]["type"] == "assistant",
+        "assistant node",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    kernel.prompt(&branch, "steer").await.unwrap();
+    wait_push(&mut rx, |v| v["method"] == "prompt.queued", "prompt.queued").await;
+    let asked = std::time::Instant::now();
+    kernel.move_to_background(&branch);
+
+    let (done, _) = collect_turn(&mut rx, &branch.0).await;
+    assert_eq!(done["method"], "turn.done");
+    assert!(
+        asked.elapsed() < Duration::from_millis(2900),
+        "nothing waited out the work"
+    );
+    let (nodes, _) = kernel.branch_path(&branch).unwrap();
+    let tasks = kernel.tasks(&session).unwrap();
+    let id_of = |call: &str| tasks.iter().find(|t| t.call_id == call).unwrap().id.clone();
+    let (text, _) = result_text(&nodes, "slow");
+    assert!(
+        text.starts_with(&format!(
+            "the user moved it to the background after 0s as task {}",
+            id_of("slow")
+        )) && text.contains("so that their message reaches you now"),
+        "{text}"
+    );
+    assert_eq!(result_text(&nodes, "quick").0, "finished work");
+    let (text, _) = result_text(&nodes, "late");
+    assert!(
+        text.starts_with(&format!(
+            "the user moved it to the background after 2s as task {}",
+            id_of("late")
+        )),
+        "{text}"
+    );
+    let projections = llm.projections();
+    assert!(
+        projections[1].iter().any(|n| matches!(&n.body,
+            NodeBody::User { content } if content.text == "steer")),
+        "the steering prompt reached the same turn"
+    );
+}
+
 /// A completion while the owner is busy is written at the next safe point and
 /// seen by that turn's next LLM call (no extra wake turn).
 #[tokio::test]

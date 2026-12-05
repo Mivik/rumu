@@ -1698,6 +1698,15 @@ which you can read, edit and `show`.",
             Ok(json!({ "prompts": prompts }))
         }
 
+        // Move the branch's running foreground calls (bash, invoke) to the
+        // background, the reply going on: a steering prompt then reaches the
+        // model without waiting them out.
+        "branch.background" => {
+            let branch: BranchId = str_param(p, "branch")?.into();
+            kernel.move_to_background(&branch);
+            Ok(json!({}))
+        }
+
         "abort" => {
             let branch: BranchId = str_param(p, "branch")?.into();
             kernel.abort(&branch)?;

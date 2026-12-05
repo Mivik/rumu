@@ -12,6 +12,7 @@
   "searchSessions": "搜索会话失败",
   "prompt": "发送消息失败",
   "abort": "停止失败",
+  "moveToBackground": "转入后台失败",
   "killTasks": "停止后台任务失败",
   "takeBack": "撤回失败",
   "editFirst": "无法编辑第一条消息",

@@ -6,7 +6,7 @@
 // floats over the conversation (not over the chat's other views).
 import { ref } from 'vue'
 import { t } from '../../i18n'
-import { state, useBranchView } from '../../lib/store'
+import { moveToBackground, state, useBranchView } from '../../lib/store'
 import Composer from './Composer.vue'
 import ConversationView from './ConversationView.vue'
 import SelectionBar from './SelectionBar.vue'
@@ -54,7 +54,9 @@ function composerRoot(): HTMLElement | null {
       >
         <SelectionBar />
       </div>
-      <!-- steering prompts accepted while busy, until they are written -->
+      <!-- steering prompts accepted while busy, until they are written; "send
+           now" moves the running commands to the background so they land at
+           once -->
       <div v-if="queued.length" class="mx-auto mb-1.5 flex w-full max-w-[var(--col-max)] flex-col gap-1">
         <div
           v-for="q in queued"
@@ -65,6 +67,15 @@ function composerRoot(): HTMLElement | null {
             ><span class="mr-1.5 text-micro font-semibold text-ink-2">{{ t('chat.header.queued') }}</span
             >{{ q.text }}</span
           >
+          <button
+            v-if="view.busy.value"
+            class="icon-btn size-6 flex-none"
+            :title="t('chat.header.sendNowTitle')"
+            :aria-label="t('chat.header.sendNow')"
+            @click="moveToBackground(view.branch.value)"
+          >
+            <Icon name="send" :size="13" />
+          </button>
           <button
             class="icon-btn size-6 flex-none"
             :title="t('chat.header.takeBack')"

@@ -737,6 +737,8 @@ impl Kernel {
                 break;
             }
 
+            self.end_moves(&branch);
+
             // Safe point: flush queued notes/markers.
             self.flush_queue(&branch).await?;
         }
