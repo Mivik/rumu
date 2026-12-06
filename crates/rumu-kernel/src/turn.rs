@@ -10,8 +10,9 @@ use rumu_core::kind;
 use rumu_core::{
     Branch, BranchId, BranchKind, BranchStatus, CODE_DENIED_TOOLS, Call, CallStats, CompactReason,
     Content, Cx, Effort, Inherit, InheritContext, InnerCall, Invoke, ModelPick, ModelUse, NodeBody,
-    NodeId, RUMU_WORKSPACE, SYSTEM_SOURCE, SessionId, Tagged, ToolCall, ToolError, ToolOutput,
-    TurnError, WorkspaceSet, WorkspaceTarget, WorkspaceUse, parse_args, truncate_output,
+    NodeId, RUMU_WORKSPACE, SYSTEM_SOURCE, SessionId, Tagged, TodoList, ToolCall, ToolError,
+    ToolOutput, TurnError, WorkspaceSet, WorkspaceTarget, WorkspaceUse, parse_args,
+    truncate_output,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -837,14 +838,23 @@ impl Kernel {
                         Err(e) => ToolOutput::err(e),
                         Ok(list) => match self.set_todo(branch, list.clone()) {
                             Err(e) => ToolOutput::err(format!("todo failed: {e}")),
-                            Ok(_) => {
+                            // A finished list is dropped, not kept: the answer
+                            // says so, and carries an empty list for the web to
+                            // clear the checklist with.
+                            Ok(_) if list.is_spent() => {
                                 let text = if list.items.is_empty() {
                                     "the task list is empty".to_owned()
                                 } else {
-                                    format!("the task list is now:\n{}", list.to_prompt())
+                                    let (done, _) = list.counts();
+                                    format!("all {done} tasks are done, so the list is cleared")
                                 };
-                                ToolOutput::ok(text).with_data(&list)
+                                ToolOutput::ok(text).with_data(&TodoList::default())
                             }
+                            Ok(_) => ToolOutput::ok(format!(
+                                "the task list is now:\n{}",
+                                list.to_prompt()
+                            ))
+                            .with_data(&list),
                         },
                     }
                 } else if name == "agent" {

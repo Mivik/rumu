@@ -6,11 +6,13 @@
 import { computed } from 'vue'
 import { t } from '../../i18n'
 import { directives } from '../../lib/store'
-import { todoCounts } from '../../lib/todo'
+import { todoCounts, todoSpent } from '../../lib/todo'
 import type { TodoStatus } from '../../lib/types'
 import Icon from '../ui/Icon.vue'
 
 const items = computed(() => directives.todo?.items ?? [])
+/** Only a list with work left is worth a card. */
+const shown = computed(() => !todoSpent(directives.todo))
 const counts = computed(() => todoCounts(directives.todo))
 
 /** The mark a status wears, as the model reads its own list. */
@@ -35,7 +37,7 @@ function statusWord(status: TodoStatus): string {
 </script>
 
 <template>
-  <div v-if="items.length" class="card-entry overflow-hidden">
+  <div v-if="shown" class="card-entry overflow-hidden">
     <div class="flex items-center gap-2 border-b border-line-soft px-2.5 py-1.5">
       <Icon name="list" :size="12" class="flex-none text-tool" />
       <span class="text-micro font-semibold text-ink-2">{{ t('chat.directives.todo') }}</span>

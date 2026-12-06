@@ -84,10 +84,18 @@ impl Kernel {
 
     /// Record the task list of `branch` (the `todo` tool). Returns the new
     /// directives, as that branch sees them.
+    ///
+    /// A list with nothing left to do is no list: it is dropped, so the next
+    /// piece of work starts from a clean one instead of leaving a finished
+    /// checklist standing.
     pub fn set_todo(&self, branch: &BranchId, list: TodoList) -> Result<Directives> {
         let session = self.session_of(branch)?;
         let mut dirs = self.session_directives(&session);
-        dirs.todos.insert(branch.clone(), list.clone());
+        if list.is_spent() {
+            dirs.todos.remove(branch);
+        } else {
+            dirs.todos.insert(branch.clone(), list);
+        }
         let view = self.save_directives(&session, dirs, Some(branch.clone()))?;
         Ok(view)
     }
@@ -186,7 +194,8 @@ pub fn todo_tool() -> rumu_core::ToolSpec {
         description: "Keep the task list for this session, so the user can see where you are. \
 Send the whole list every time, not only what changed: the list you send replaces the one \
 before. Use it when the work has three or more steps; mark an item `in_progress` while you \
-work on it and `done` when it is done. Do not use it for a single step; just do the work."
+work on it and `done` when it is done. The list is dropped once every item is done, so it \
+never stands there finished. Do not use it for a single step; just do the work."
             .into(),
         schema: json!({
             "type": "object",

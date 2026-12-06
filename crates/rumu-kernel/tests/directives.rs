@@ -183,7 +183,7 @@ async fn the_todo_tool_records_the_list() {
         LlmResponse::calls(vec![ToolCall::new(
             "c1",
             "todo",
-            json!({"items": [{"content": "one thing", "status": "done"}]}),
+            json!({"items": [{"content": "one thing", "status": "in_progress"}]}),
         )]),
         LlmResponse::text("done"),
     ])
@@ -193,7 +193,7 @@ async fn the_todo_tool_records_the_list() {
 
     let text = result_text(&kernel, &branch, "c1");
     assert!(
-        text.contains("[x] one thing"),
+        text.contains("[~] one thing"),
         "the answer is wrong: {text}"
     );
 
@@ -203,6 +203,62 @@ async fn the_todo_tool_records_the_list() {
     // Another branch of the same session has no list of its own.
     let other = BranchId::new();
     assert!(kernel.directives(&session, Some(&other)).todo.is_none());
+}
+
+/// A list nobody has work left in is dropped, so a finished checklist never
+/// stands there: the next piece of work starts from a clean one.
+#[tokio::test]
+async fn a_finished_list_is_cleared() {
+    let (kernel, llm, session, branch) = setup(vec![
+        LlmResponse::calls(vec![ToolCall::new(
+            "c1",
+            "todo",
+            json!({"items": [{"content": "one thing", "status": "in_progress"}]}),
+        )]),
+        LlmResponse::calls(vec![ToolCall::new(
+            "c2",
+            "todo",
+            json!({"items": [{"content": "one thing", "status": "done"}]}),
+        )]),
+        LlmResponse::text("done"),
+    ])
+    .await;
+
+    run(&kernel, &branch, "go").await;
+
+    // The list was set up (c1) and finished (c2), and is gone.
+    assert!(
+        kernel.directives(&session, Some(&branch)).todo.is_none(),
+        "a finished list should be cleared"
+    );
+    let text = result_text(&kernel, &branch, "c2");
+    assert!(text.contains("cleared"), "the answer is wrong: {text}");
+    // And it left the prompt with it.
+    let system = llm.system(2);
+    assert!(
+        !system.contains("## Task list"),
+        "the list is still in the prompt: {system}"
+    );
+}
+
+/// An empty list clears the checklist too.
+#[tokio::test]
+async fn an_empty_list_is_cleared() {
+    let (kernel, _llm, session, branch) = setup(vec![
+        LlmResponse::calls(vec![ToolCall::new(
+            "c1",
+            "todo",
+            json!({"items": [{"content": "one thing", "status": "pending"}]}),
+        )]),
+        LlmResponse::calls(vec![ToolCall::new("c2", "todo", json!({"items": []}))]),
+        LlmResponse::text("done"),
+    ])
+    .await;
+
+    run(&kernel, &branch, "go").await;
+
+    assert!(kernel.directives(&session, Some(&branch)).todo.is_none());
+    assert!(result_text(&kernel, &branch, "c2").contains("empty"));
 }
 
 /// Plan mode tells the model what it may not do, and the tools that would

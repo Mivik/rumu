@@ -11,7 +11,7 @@
 import { reactive, watch } from 'vue'
 import { rumu } from '../api'
 import { t } from '../../i18n'
-import { todoOf } from '../todo'
+import { todoOf, todoSpent } from '../todo'
 import type {
   BranchId,
   Directives,
@@ -158,7 +158,9 @@ export function applyTodoResult(branch: BranchId, node: Node): void {
   const list = todoOf(node.body.content)
   if (!list) return
   if (directives.branch && branch !== directives.branch) return
-  directives.todo = list
+  // A list with nothing left in it clears the checklist: the server drops it,
+  // and a spent one (an older session's, say) must not stand there either.
+  directives.todo = todoSpent(list) ? null : list
   todoRev++
 }
 

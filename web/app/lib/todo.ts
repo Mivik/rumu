@@ -21,3 +21,10 @@ export function todoCounts(list: TodoList | null | undefined): { done: number; t
   const items = list?.items ?? []
   return { done: items.filter((i) => i.status === 'done').length, total: items.length }
 }
+
+/** Nothing left to show: no items, or every one of them done. The server
+ *  drops such a list, so this only guards what an older session carries. */
+export function todoSpent(list: TodoList | null | undefined): boolean {
+  const items = list?.items ?? []
+  return items.length === 0 || items.every((i) => i.status === 'done')
+}

@@ -45,6 +45,10 @@ to work out what changed.
 The list belongs to the branch that wrote it. A sub-agent's list is its own
 and never overwrites the main line's.
 
+A list with nothing left to do is dropped: once every item is done (or the
+model sends none), it is cleared instead of standing there finished, so the
+next piece of work starts from a clean one.
+
 Like the goal, the list is in the system prompt, so it survives a
 compaction: it is what the user watches to see where the work stands.
 

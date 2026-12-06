@@ -114,6 +114,18 @@ impl Structured for TodoList {
 }
 
 impl TodoList {
+    /// Nothing is left to do: every item is done. An empty list is not one
+    /// of these — it has nothing to finish, and is dropped on its own.
+    pub fn all_done(&self) -> bool {
+        !self.items.is_empty() && self.items.iter().all(|i| i.status == TodoStatus::Done)
+    }
+
+    /// Nothing for the checklist to show: no items, or nothing left to do.
+    /// Such a list is not kept (see [`SessionDirectives::view`]).
+    pub fn is_spent(&self) -> bool {
+        self.items.is_empty() || self.all_done()
+    }
+
     /// The items that are done, and the ones that are not.
     pub fn counts(&self) -> (usize, usize) {
         let done = self
@@ -181,7 +193,10 @@ impl SessionDirectives {
         Directives {
             goal: self.goal.clone(),
             mode: self.mode,
-            todo: branch.and_then(|b| self.todos.get(b)).cloned(),
+            todo: branch
+                .and_then(|b| self.todos.get(b))
+                .filter(|list| !list.is_spent())
+                .cloned(),
         }
     }
 }
@@ -225,7 +240,7 @@ mod tests {
             TodoList {
                 items: vec![TodoItem {
                     content: "a".into(),
-                    status: TodoStatus::Done,
+                    status: TodoStatus::Pending,
                 }],
             },
         );
@@ -235,6 +250,37 @@ mod tests {
         assert_eq!(seen.todo.as_ref().unwrap().items.len(), 1);
         assert!(dirs.view(Some(&other)).todo.is_none());
         assert!(dirs.view(None).todo.is_none());
+    }
+
+    #[test]
+    fn a_finished_list_is_spent() {
+        let done = |status| TodoList {
+            items: vec![TodoItem {
+                content: "x".into(),
+                status,
+            }],
+        };
+        assert!(done(TodoStatus::Done).all_done());
+        assert!(!done(TodoStatus::InProgress).all_done());
+        assert!(TodoList::default().is_spent(), "an empty list is spent");
+        assert!(done(TodoStatus::Done).is_spent());
+        assert!(!done(TodoStatus::Pending).is_spent());
+    }
+
+    #[test]
+    fn a_spent_list_is_not_in_the_view() {
+        let branch = BranchId::new();
+        let mut dirs = SessionDirectives::default();
+        dirs.todos.insert(
+            branch.clone(),
+            TodoList {
+                items: vec![TodoItem {
+                    content: "done".into(),
+                    status: TodoStatus::Done,
+                }],
+            },
+        );
+        assert!(dirs.view(Some(&branch)).todo.is_none());
     }
 
     #[test]
