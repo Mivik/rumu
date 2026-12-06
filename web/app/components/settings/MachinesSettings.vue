@@ -172,7 +172,7 @@ function status(name: string): { text: string; bad: boolean } {
               v-model="form.token"
               type="password"
               class="w-full font-mono text-meta"
-              :placeholder="saved ? `•••••••• ${t('settings.apiKeySaved')}` : '~/.rumu/token'"
+              :placeholder="saved ? `•••••••• ${t('settings.apiKeySaved')}` : 'RUMU_HOME/token'"
               autocomplete="off"
               spellcheck="false"
             />

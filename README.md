@@ -19,7 +19,9 @@ On first start the server prints a link with an access token
 (`http://127.0.0.1:7878/#token=…`); open it once and the browser remembers it.
 Everything else — providers and models, assistants, decks, workspaces,
 projects, MCP servers — is set up in the web UI. Data lives in `RUMU_HOME`
-(default `~/.rumu`).
+(default: `~/Library/Application Support/rumu` on macOS,
+`$XDG_DATA_HOME/rumu` or `~/.local/share/rumu` on Linux,
+`%LOCALAPPDATA%\rumu` on Windows).
 
 `bash` runs unsandboxed on the server's machine, and anyone with the token has
 full access. The server binds `127.0.0.1` by default; for remote access use an

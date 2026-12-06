@@ -1,7 +1,7 @@
 //! rumu-store: per-session JSONL persistence for the rumu kernel.
 //!
 //! Every session is one append-only `<session-id>.jsonl` file inside the
-//! directory given to [`Store::open`] (the server passes `~/.rumu/sessions`).
+//! directory given to [`Store::open`] (the server passes `RUMU_HOME/sessions`).
 //! Each line is one tagged JSON record, event-sourced style:
 //!
 //! ```text

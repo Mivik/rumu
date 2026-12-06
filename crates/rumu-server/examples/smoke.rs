@@ -2,7 +2,7 @@
 //!
 //! Usage: `cargo run -p rumu-server --example smoke` (optional `RUMU_WS` env,
 //! default `ws://127.0.0.1:7878/ws`). Reads the token from `RUMU_TOKEN`
-//! or `<RUMU_HOME>/token` (default `~/.rumu/token`).
+//! or `<RUMU_HOME>/token`.
 //!
 //! Creates a session, prompts twice, prints the assistant replies and the
 //! Usage (including cached_tokens) of each turn to verify prompt caching
@@ -29,11 +29,9 @@ async fn main() -> anyhow::Result<()> {
         Ok(token) => token,
         Err(_) => {
             let home = std::env::var_os("RUMU_HOME")
+                .filter(|v| !v.is_empty())
                 .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                        .join(".rumu")
-                });
+                .unwrap_or_else(default_home);
             std::fs::read_to_string(home.join("token"))?
         }
     };
@@ -164,4 +162,39 @@ async fn next_json(
         }
     }
     anyhow::bail!("stream ended")
+}
+
+fn default_home() -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::home_dir()
+            .unwrap_or_default()
+            .join("Library/Application Support/rumu")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for key in ["LOCALAPPDATA", "APPDATA"] {
+            if let Some(dir) = std::env::var_os(key).filter(|v| !v.is_empty()) {
+                return std::path::PathBuf::from(dir).join("rumu");
+            }
+        }
+        std::env::home_dir()
+            .unwrap_or_default()
+            .join("AppData")
+            .join("Local")
+            .join("rumu")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+        {
+            return dir.join("rumu");
+        }
+        std::env::home_dir()
+            .unwrap_or_default()
+            .join(".local/share/rumu")
+    }
 }

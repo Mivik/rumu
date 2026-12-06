@@ -2,6 +2,7 @@
 //! plugins, settings and the kernel. The web server and `rumu acp` both
 //! serve what [`boot`] returns.
 
+use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,14 +32,59 @@ pub struct Booted {
     _lock: File,
 }
 
-/// `RUMU_HOME`, else `~/.rumu`, created when missing.
+/// `RUMU_HOME`, else the platform data directory, created when missing:
+///
+/// - macOS: `~/Library/Application Support/rumu`
+/// - Windows: `%LOCALAPPDATA%\rumu` (falling back to `%APPDATA%\rumu`)
+/// - Linux / other Unix: `$XDG_DATA_HOME/rumu` (or `~/.local/share/rumu`)
 pub fn home() -> Result<PathBuf> {
-    let home: PathBuf = std::env::var("RUMU_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::home_dir().unwrap_or_default().join(".rumu"));
+    let home = resolve_home(|key| std::env::var_os(key), std::env::home_dir)?;
     std::fs::create_dir_all(&home)
         .with_context(|| format!("creating RUMU_HOME at {}", home.display()))?;
     Ok(home)
+}
+
+fn resolve_home(
+    env: impl Fn(&str) -> Option<OsString>,
+    home_dir: impl FnOnce() -> Option<PathBuf>,
+) -> Result<PathBuf> {
+    if let Some(dir) = env("RUMU_HOME").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = env;
+        home_dir()
+            .map(|h| h.join("Library/Application Support/rumu"))
+            .context("cannot determine default RUMU_HOME; set RUMU_HOME explicitly")
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        for key in ["LOCALAPPDATA", "APPDATA"] {
+            if let Some(dir) = env(key).filter(|v| !v.is_empty()) {
+                return Ok(PathBuf::from(dir).join("rumu"));
+            }
+        }
+        home_dir()
+            .map(|h| h.join("AppData").join("Local").join("rumu"))
+            .context("cannot determine default RUMU_HOME; set RUMU_HOME explicitly")
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Some(dir) = env("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+        {
+            return Ok(dir.join("rumu"));
+        }
+        home_dir()
+            .map(|h| h.join(".local/share/rumu"))
+            .context("cannot determine default RUMU_HOME; set RUMU_HOME explicitly")
+    }
 }
 
 /// Take the home's exclusive lock: the store has no locking of its own, so
@@ -203,4 +249,68 @@ fn follow_plugins(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_from<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |key| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn explicit_rumu_home_wins() {
+        let got = resolve_home(env_from(&[("RUMU_HOME", "/custom/rumu")]), || {
+            Some(PathBuf::from("/users/alice"))
+        })
+        .unwrap();
+        assert_eq!(got, PathBuf::from("/custom/rumu"));
+    }
+
+    #[test]
+    fn empty_rumu_home_falls_back_to_default() {
+        let got = resolve_home(env_from(&[("RUMU_HOME", "")]), || {
+            Some(PathBuf::from("/users/alice"))
+        })
+        .unwrap();
+        assert_ne!(got, PathBuf::from(""));
+    }
+
+    #[test]
+    fn missing_home_errors_without_env() {
+        assert!(resolve_home(env_from(&[]), || None).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_default_uses_application_support() {
+        let got = resolve_home(env_from(&[]), || Some(PathBuf::from("/Users/alice"))).unwrap();
+        assert_eq!(
+            got,
+            PathBuf::from("/Users/alice/Library/Application Support/rumu")
+        );
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[test]
+    fn unix_default_respects_xdg_data_home() {
+        let got = resolve_home(env_from(&[("XDG_DATA_HOME", "/var/lib/alice")]), || {
+            Some(PathBuf::from("/home/alice"))
+        })
+        .unwrap();
+        assert_eq!(got, PathBuf::from("/var/lib/alice/rumu"));
+
+        // Relative XDG_DATA_HOME is ignored per the XDG Base Directory spec.
+        let got = resolve_home(env_from(&[("XDG_DATA_HOME", "relative/path")]), || {
+            Some(PathBuf::from("/home/alice"))
+        })
+        .unwrap();
+        assert_eq!(got, PathBuf::from("/home/alice/.local/share/rumu"));
+    }
 }
