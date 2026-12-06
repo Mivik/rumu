@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use rumu_core::{BranchId, SessionId, SessionMode, ToolCall, TodoList, TodoStatus};
+use rumu_core::{BranchId, SessionId, SessionMode, TodoList, TodoStatus, ToolCall};
 use rumu_kernel::{Kernel, Llm, LlmError, LlmResponse, OnDelta};
 use rumu_store::Store;
 use serde_json::json;
@@ -94,9 +94,9 @@ fn result_text(kernel: &Arc<Kernel>, branch: &BranchId, id: &str) -> String {
     nodes
         .iter()
         .find_map(|n| match &n.body {
-            rumu_core::NodeBody::ToolResult { call_id, content, .. } if call_id == id => {
-                Some(content.text.clone())
-            }
+            rumu_core::NodeBody::ToolResult {
+                call_id, content, ..
+            } if call_id == id => Some(content.text.clone()),
             _ => None,
         })
         .unwrap_or_default()
@@ -105,14 +105,19 @@ fn result_text(kernel: &Arc<Kernel>, branch: &BranchId, id: &str) -> String {
 /// The goal reaches the model, and it stops reaching it once it is cleared.
 #[tokio::test]
 async fn the_goal_reaches_the_system_prompt() {
-    let (kernel, llm, session, branch) = setup(vec![LlmResponse::text("ok"), LlmResponse::text("ok")])
-        .await;
+    let (kernel, llm, session, branch) =
+        setup(vec![LlmResponse::text("ok"), LlmResponse::text("ok")]).await;
 
-    kernel.set_goal(&session, Some("ship the parser".into())).unwrap();
+    kernel
+        .set_goal(&session, Some("ship the parser".into()))
+        .unwrap();
     run(&kernel, &branch, "go").await;
     let system = llm.system(0);
     assert!(system.contains("## Goal"), "the goal is missing: {system}");
-    assert!(system.contains("ship the parser"), "the goal text is missing: {system}");
+    assert!(
+        system.contains("ship the parser"),
+        "the goal text is missing: {system}"
+    );
 
     kernel.set_goal(&session, None).unwrap();
     run(&kernel, &branch, "go again").await;
@@ -150,9 +155,18 @@ async fn the_task_list_reaches_the_system_prompt() {
 
     // The list is on the second call's prompt (the first call had none yet).
     let system = llm.system(1);
-    assert!(system.contains("## Task list"), "the list is missing: {system}");
-    assert!(system.contains("[~] read the file"), "the marks are wrong: {system}");
-    assert!(system.contains("[ ] write the fix"), "the marks are wrong: {system}");
+    assert!(
+        system.contains("## Task list"),
+        "the list is missing: {system}"
+    );
+    assert!(
+        system.contains("[~] read the file"),
+        "the marks are wrong: {system}"
+    );
+    assert!(
+        system.contains("[ ] write the fix"),
+        "the marks are wrong: {system}"
+    );
 
     // And the kernel kept it: the session's own view of the branch.
     let dirs = kernel.directives(&session, Some(&branch));
@@ -178,7 +192,10 @@ async fn the_todo_tool_records_the_list() {
     run(&kernel, &branch, "start").await;
 
     let text = result_text(&kernel, &branch, "c1");
-    assert!(text.contains("[x] one thing"), "the answer is wrong: {text}");
+    assert!(
+        text.contains("[x] one thing"),
+        "the answer is wrong: {text}"
+    );
 
     let dirs = kernel.directives(&session, Some(&branch));
     assert_eq!(dirs.todo.unwrap().items[0].content, "one thing");
@@ -202,7 +219,10 @@ async fn plan_mode_refuses_the_tools_that_change_something() {
     run(&kernel, &branch, "write it").await;
 
     let system = llm.system(0);
-    assert!(system.contains("## Plan mode"), "the plan mode is missing: {system}");
+    assert!(
+        system.contains("## Plan mode"),
+        "the plan mode is missing: {system}"
+    );
 
     // `write` is not a plugin's tool here, so the plan-mode refusal is what
     // the model hears rather than "no plugin provides tool `write`".
@@ -219,7 +239,10 @@ async fn leaving_plan_mode_gives_the_tools_back() {
     kernel.set_mode(&session, SessionMode::Normal).unwrap();
     run(&kernel, &branch, "go").await;
 
-    assert!(!llm.system(0).contains("## Plan mode"), "the mode is still on");
+    assert!(
+        !llm.system(0).contains("## Plan mode"),
+        "the mode is still on"
+    );
     assert_eq!(kernel.directives(&session, None).mode, SessionMode::Normal);
 }
 
@@ -242,7 +265,10 @@ async fn the_directives_survive_a_restart() {
 
     // A new store over the same directory: the journal has it all.
     let store = Store::open(&sessions, &seen).unwrap();
-    let dirs = store.directives_of(&session).unwrap().expect("no directives");
+    let dirs = store
+        .directives_of(&session)
+        .unwrap()
+        .expect("no directives");
     assert_eq!(dirs.goal.unwrap().text, "keep me");
     assert_eq!(dirs.mode, SessionMode::Plan);
 }

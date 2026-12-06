@@ -65,7 +65,10 @@ impl Kernel {
         dirs.goal = goal
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty())
-            .map(|text| Goal { text, set_at: now() });
+            .map(|text| Goal {
+                text,
+                set_at: now(),
+            });
         self.save_directives(session, dirs, None)
     }
 
@@ -118,12 +121,7 @@ impl Kernel {
 
     /// The system prompt for a turn on `branch`: the frozen one, plus what
     /// the session is set to do.
-    pub(crate) fn system_for(
-        &self,
-        session: &SessionId,
-        branch: &BranchId,
-        base: &str,
-    ) -> String {
+    pub(crate) fn system_for(&self, session: &SessionId, branch: &BranchId, base: &str) -> String {
         let dirs = self.session_directives(session);
         let mut system = base.to_owned();
         if let Some(goal) = &dirs.goal {
@@ -135,8 +133,10 @@ impl Kernel {
         {
             system.push_str("\n\n## Task list\n\n");
             system.push_str(&list.to_prompt());
-            system.push_str("\n\nKeep this list current with `todo`: it is what the user watches \
-to see where you are.");
+            system.push_str(
+                "\n\nKeep this list current with `todo`: it is what the user watches \
+to see where you are.",
+            );
         }
         if dirs.mode == SessionMode::Plan {
             system.push_str("\n\n## Plan mode\n\n");
@@ -149,7 +149,6 @@ to see where you are.");
     pub(crate) fn is_planning(&self, session: &SessionId) -> bool {
         self.session_directives(session).mode == SessionMode::Plan
     }
-
 }
 
 /// The list a `todo` call carries: the whole list, every time.
@@ -170,8 +169,9 @@ pub(crate) fn todo_from_args(args: &Value) -> std::result::Result<TodoList, Stri
             return Err("todo: an item's `content` must not be empty".into());
         }
         let status = match item.get("status").and_then(Value::as_str) {
-            Some(s) => TodoStatus::parse(s)
-                .ok_or_else(|| format!("todo: `{s}` is not a status (pending, in_progress, done)"))?,
+            Some(s) => TodoStatus::parse(s).ok_or_else(|| {
+                format!("todo: `{s}` is not a status (pending, in_progress, done)")
+            })?,
             None => TodoStatus::Pending,
         };
         list.push(TodoItem { content, status });

@@ -665,13 +665,9 @@ impl Store {
     /// Record the session's directives (the goal and the mode, and the task
     /// list of every branch that has one). The journal keeps the latest
     /// record per session.
-    pub fn append_directives(
-        &self,
-        session: &SessionId,
-        dirs: &SessionDirectives,
-    ) -> Result<()> {
+    pub fn append_directives(&self, session: &SessionId, dirs: &SessionDirectives) -> Result<()> {
         let mut st = self.lock();
-        if st.loaded(&session)?.is_none() {
+        if st.loaded(session)?.is_none() {
             return Ok(()); // a no-op on unknown sessions
         }
         let rec = Record::Directives(Box::new(dirs.clone()));

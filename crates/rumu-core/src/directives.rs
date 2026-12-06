@@ -116,7 +116,11 @@ impl Structured for TodoList {
 impl TodoList {
     /// The items that are done, and the ones that are not.
     pub fn counts(&self) -> (usize, usize) {
-        let done = self.items.iter().filter(|i| i.status == TodoStatus::Done).count();
+        let done = self
+            .items
+            .iter()
+            .filter(|i| i.status == TodoStatus::Done)
+            .count();
         (done, self.items.len())
     }
 
@@ -197,7 +201,10 @@ mod tests {
 
     #[test]
     fn statuses_round_trip_by_name() {
-        assert_eq!(TodoStatus::parse("in_progress"), Some(TodoStatus::InProgress));
+        assert_eq!(
+            TodoStatus::parse("in_progress"),
+            Some(TodoStatus::InProgress)
+        );
         assert_eq!(TodoStatus::parse("doing"), None);
     }
 
@@ -205,12 +212,22 @@ mod tests {
     fn a_branch_sees_its_own_list_only() {
         let main = BranchId::new();
         let other = BranchId::new();
-        let mut dirs = SessionDirectives::default();
-        dirs.goal = Some(Goal { text: "ship it".into(), set_at: 7 });
-        dirs.mode = SessionMode::Plan;
+        let mut dirs = SessionDirectives {
+            goal: Some(Goal {
+                text: "ship it".into(),
+                set_at: 7,
+            }),
+            mode: SessionMode::Plan,
+            ..Default::default()
+        };
         dirs.todos.insert(
             main.clone(),
-            TodoList { items: vec![TodoItem { content: "a".into(), status: TodoStatus::Done }] },
+            TodoList {
+                items: vec![TodoItem {
+                    content: "a".into(),
+                    status: TodoStatus::Done,
+                }],
+            },
         );
         let seen = dirs.view(Some(&main));
         assert_eq!(seen.goal.as_ref().unwrap().text, "ship it");
@@ -224,9 +241,18 @@ mod tests {
     fn the_prompt_marks_each_status() {
         let list = TodoList {
             items: vec![
-                TodoItem { content: "read it".into(), status: TodoStatus::Pending },
-                TodoItem { content: "fix it".into(), status: TodoStatus::InProgress },
-                TodoItem { content: "done".into(), status: TodoStatus::Done },
+                TodoItem {
+                    content: "read it".into(),
+                    status: TodoStatus::Pending,
+                },
+                TodoItem {
+                    content: "fix it".into(),
+                    status: TodoStatus::InProgress,
+                },
+                TodoItem {
+                    content: "done".into(),
+                    status: TodoStatus::Done,
+                },
             ],
         };
         assert_eq!(list.to_prompt(), "[ ] read it\n[~] fix it\n[x] done");
