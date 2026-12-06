@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APP_IDENTIFIER: io.github.mivik.rumu
+  APP_IDENTIFIER: dev.rumu.app
   TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'sjfhsjfh/homebrew-rumu' }}
 
 jobs:
@@ -321,6 +321,9 @@ jobs:
             service do
               run [opt_bin/"rumu"]
               keep_alive true
+              working_dir Dir.home
+              process_type :interactive
+              environment_variables PATH: std_service_path_env
               log_path var/"log/rumu.log"
               error_log_path var/"log/rumu.log"
             end
