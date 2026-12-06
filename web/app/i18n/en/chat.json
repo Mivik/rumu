@@ -315,7 +315,11 @@
     "menu": "Commands",
     "compact": "Compact the context",
     "compactArg": "focus (optional)",
-    "btwArg": "question"
+    "btwArg": "question",
+    "goal": "Set the session's goal",
+    "goalArg": "goal (optional)",
+    "plan": "Switch to plan mode",
+    "planArg": "on / off (optional)"
   },
   "compaction": {
     "line": "Context compacted · {before} → {after} tok",
@@ -334,5 +338,26 @@
     "assumed": "Window unknown; assuming {n}",
     "compact": "Compact now",
     "stats": "View in stats"
+  },
+  "directives": {
+    "goal": "Goal",
+    "goalSet": "Goal set",
+    "goalCleared": "Goal cleared",
+    "noGoal": "No goal set",
+    "goalPlaceholder": "What should this session achieve?",
+    "goalTitle": "The session's goal, click to change it",
+    "clearGoal": "Clear the goal",
+    "plan": "Plan mode",
+    "planTitle": "Plan mode: the agent works out a plan and changes nothing until you leave it",
+    "planOn": "Plan mode on",
+    "planOff": "Plan mode off",
+    "planUsage": "Use /plan, /plan on or /plan off",
+    "todo": "Tasks",
+    "todoCount": "{done} of {total} done",
+    "status": {
+      "pending": "not started",
+      "in_progress": "in progress",
+      "done": "done"
+    }
   }
 }

@@ -23,7 +23,8 @@
   },
   "count": {
     "entries": "{count} 个条目",
-    "lines": "{count} 行"
+    "lines": "{count} 行",
+    "tasks": "{count} 个任务"
   },
   "result": {
     "empty": "空",
@@ -92,5 +93,8 @@
     "error": "错误",
     "cancelled": "已取消",
     "lost": "已丢失"
+  },
+  "todo": {
+    "list": "{count} 个任务，{done} 个已完成"
   }
 }

@@ -5,7 +5,7 @@
 // ToolList (the rows), EditCard and ActivityRun (the summary line).
 
 import { reactive } from 'vue'
-import type { Attachment, Branch, Content, FilePatch, Node, TaskStatus } from './types'
+import type { Attachment, Branch, Content, FilePatch, Node, TaskStatus, TodoItem, TodoList } from './types'
 import { INTERNAL_WORKSPACE } from './types'
 import type { ToolRowInfo } from './store'
 import { findAgentChild, state } from './store'
@@ -14,6 +14,7 @@ import { argSummary, preview, workspaceLabel } from './util'
 import { renderedContent } from './attachments'
 import { rendererOf, type ResultRenderer } from './plugins'
 import { diffCounts as foldCounts, diffLines, type DiffCounts, filePatchOf } from './diff'
+import { todoCounts } from './todo'
 import { i18n, t } from '../i18n'
 import type { WorkView } from './generated/WorkView'
 import type { WorkspaceTarget } from './generated/WorkspaceTarget'
@@ -122,6 +123,22 @@ function strArg(args: Args, key: string): string {
   return args && typeof args[key] === 'string' ? (args[key] as string).trim() : ''
 }
 
+/** The task list a `todo` call carries: its items, each `{content, status}`. */
+function todoOfArgs(args: Args): TodoList | null {
+  const items = args?.items
+  if (!Array.isArray(items)) return null
+  return { items: items as TodoItem[] }
+}
+
+/** What a `todo` call says of the list: how many tasks it holds, and (in the
+ *  long form) how many of them are done. */
+function todoSummary(args: Args, full: boolean): string {
+  const counts = todoCounts(todoOfArgs(args))
+  return full
+    ? t('tools.todo.list', { count: counts.total, done: counts.done })
+    : t('tools.count.tasks', { count: counts.total })
+}
+
 /** The workspace a file tool or `bash` call addressed, as the kernel
  * recorded it: a write/edit/delete's patch names its file's, other results
  * carry a `workspace.target`. Null on results older than both. */
@@ -168,6 +185,8 @@ function callFull(name: string, call: Call, ws: string | null): string {
       return preview(str('code'), 200)
     case 'agent':
       return str('task')
+    case 'todo':
+      return todoSummary(args, true)
     default:
       return isAction(name) ? str('path') : argSummary(call)
   }
@@ -208,6 +227,8 @@ function callShort(name: string, call: Call): string {
     }
     case 'agent':
       return preview(str('task'), 40)
+    case 'todo':
+      return todoSummary(args, false)
     default:
       // An action's object: the last part of its path (`t-1a2b` for a task).
       return isAction(name) ? baseName(str('path')) : preview(argSummary(call), 40)
@@ -274,6 +295,9 @@ function resultShort(name: string, output: string, diff: DiffCounts | null): str
   if (!output) return ''
   switch (name) {
     case 'workspace.use':
+      return ''
+    case 'todo':
+      // the call text already says how many tasks the list holds
       return ''
     case 'list': {
       const n = nonEmptyLines(output).length

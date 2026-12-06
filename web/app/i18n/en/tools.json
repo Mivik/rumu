@@ -23,7 +23,8 @@
   },
   "count": {
     "entries": "{count} entry | {count} entries",
-    "lines": "{count} line | {count} lines"
+    "lines": "{count} line | {count} lines",
+    "tasks": "{count} task | {count} tasks"
   },
   "result": {
     "empty": "empty",
@@ -92,5 +93,8 @@
     "error": "error",
     "cancelled": "cancelled",
     "lost": "lost"
+  },
+  "todo": {
+    "list": "{count} task, {done} done | {count} tasks, {done} done"
   }
 }

@@ -9,6 +9,9 @@ import { t } from '../../i18n'
 import { moveToBackground, state, useBranchView } from '../../lib/store'
 import Composer from './Composer.vue'
 import ConversationView from './ConversationView.vue'
+import GoalChip from './GoalChip.vue'
+import PlanBadge from './PlanBadge.vue'
+import TodoPanel from './TodoPanel.vue'
 import SelectionBar from './SelectionBar.vue'
 import SidePop from './SidePop.vue'
 import TasksPanel from './TasksPanel.vue'
@@ -85,6 +88,14 @@ function composerRoot(): HTMLElement | null {
             <Icon name="close" :size="13" />
           </button>
         </div>
+      </div>
+      <!-- what the session is set to do: its goal, its mode, its task list -->
+      <div v-if="!view.sub" class="mx-auto flex w-full max-w-[var(--col-max)] flex-col gap-1.5 pb-1.5">
+        <div class="flex min-w-0 items-center gap-2">
+          <PlanBadge />
+          <GoalChip />
+        </div>
+        <TodoPanel />
       </div>
       <!-- the plugins' status items, about the session shown -->
       <PluginStatus v-if="!view.sub" />

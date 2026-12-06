@@ -15,6 +15,8 @@ const ICONS: Record<string, string> = {
   code: 'code',
   agent: 'agent',
   ask: 'ask',
+  // The model's task list: a checklist, like the `list` call's rows.
+  todo: 'list',
   // A background task's own name; those are MCP calls in practice.
   invoke: 'mcp',
   // `invoke` rows stand for their action (`displayCall`).

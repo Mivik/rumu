@@ -19,6 +19,9 @@ import type { TaskId } from './generated/TaskId'
 import type { TaskInfo } from './generated/TaskInfo'
 import type { ReasoningBlock } from './generated/ReasoningBlock'
 import type { TaskKind } from './generated/TaskKind'
+import type { Goal } from './generated/Goal'
+import type { SessionMode } from './generated/SessionMode'
+import type { TodoList } from './generated/TodoList'
 
 export type { Tagged } from './generated/Tagged'
 export type { Content } from './generated/Content'
@@ -85,6 +88,12 @@ export type { LibraryCardDetail } from './generated/LibraryCardDetail'
 export type { LibraryCommit } from './generated/LibraryCommit'
 export type { LibraryVersion } from './generated/LibraryVersion'
 export type { AgentsNote } from './generated/AgentsNote'
+export type { Directives } from './generated/Directives'
+export type { Goal } from './generated/Goal'
+export type { SessionMode } from './generated/SessionMode'
+export type { TodoItem } from './generated/TodoItem'
+export type { TodoList } from './generated/TodoList'
+export type { TodoStatus } from './generated/TodoStatus'
 
 /** Milliseconds since the Unix epoch (rumu-core's `Timestamp` alias). */
 export type Timestamp = number
@@ -102,6 +111,10 @@ export const CATALOG_VERSION = 3
 
 export const TASK_TAG = 'task.done'
 export const TASK_VERSION = 1
+
+/** The tag/version the task list payload uses (the `todo` tool's result). */
+export const TODO_TAG = 'session.todo'
+export const TODO_VERSION = 1
 
 /**
  * The built-in workspace holding rumu's own data (`@rumu:/cards`,
@@ -268,6 +281,18 @@ export interface LiveTurn {
 
 export interface BranchUpdatedPush {
   branch: Branch
+}
+
+/** `session.directives`: what the session is set to do — the goal the user
+ *  gave it, the mode it works in, and the task list the model keeps. The
+ *  goal and the mode are the session's; the task list belongs to the
+ *  branch that wrote it (`branch`: null for the session's own). */
+export interface DirectivesPush {
+  session: SessionId
+  branch: BranchId | null
+  goal: Goal | null
+  mode: SessionMode
+  todo: TodoList | null
 }
 
 /** A question a tool call put to the user (`decision.requested` push and

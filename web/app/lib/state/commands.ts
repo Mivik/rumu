@@ -1,6 +1,7 @@
-// The slash commands the composer knows: its own two (`/compact`, `/btw`,
-// run in Composer.submit) and the ones plugins registered (lib/plugins).
-// They need a session and a plain draft: no edit, no attachments.
+// The slash commands the composer knows: its own four (`/compact`, `/btw`,
+// `/goal`, `/plan`, run in Composer.submit) and the ones plugins registered
+// (lib/plugins). They need a session and a plain draft: no edit, no
+// attachments.
 import { computed, type Ref } from 'vue'
 import { t } from '../../i18n'
 import { plugins } from '../plugins'
@@ -34,6 +35,20 @@ export function useCommands(off: Ref<boolean>) {
             label: t('chat.side.title'),
             arg: t('chat.command.btwArg'),
             icon: 'side',
+            tone: 'agent',
+          },
+          {
+            name: 'goal',
+            label: t('chat.command.goal'),
+            arg: t('chat.command.goalArg'),
+            icon: 'pin',
+            tone: 'brand',
+          },
+          {
+            name: 'plan',
+            label: t('chat.command.plan'),
+            arg: t('chat.command.planArg'),
+            icon: 'note',
             tone: 'agent',
           },
         ]
