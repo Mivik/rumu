@@ -861,6 +861,39 @@ async fn dispatch(state: &AppState, method: &str, p: &Value) -> Result<Value> {
 
         "session.list" => Ok(json!(kernel.list_sessions()?)),
 
+        // What the session is set to do: the goal and the mode (the
+        // session's) and the task list of the branch asked about.
+        "session.directives" => {
+            let session: SessionId = str_param(p, "session")?.into();
+            let branch = opt_str_param(p, "branch").map(BranchId::from);
+            Ok(json!(kernel.directives(&session, branch.as_ref())))
+        }
+
+        // The user sets the goal (`/goal`) or the mode (`/plan`).
+        "session.set_goal" => {
+            let session: SessionId = str_param(p, "session")?.into();
+            let goal = match p.get("goal") {
+                Some(Value::Null) | None => None,
+                Some(v) => Some(
+                    v.as_str()
+                        .ok_or_else(|| {
+                            ServerError::InvalidParams("`goal` must be a string or null".into())
+                        })?
+                        .to_owned(),
+                ),
+            };
+            Ok(json!(kernel.set_goal(&session, goal)?))
+        }
+
+        "session.set_mode" => {
+            let session: SessionId = str_param(p, "session")?.into();
+            let name = str_param(p, "mode")?;
+            let mode = rumu_core::SessionMode::parse(name).ok_or_else(|| {
+                ServerError::InvalidParams(format!("`{name}` is not a mode (normal, plan)"))
+            })?;
+            Ok(json!(kernel.set_mode(&session, mode)?))
+        }
+
         "session.create" => {
             // The assistant deck id (the default assistant when omitted),
             // with its default mounts, in the `project` deck (when omitted
@@ -2171,6 +2204,11 @@ fn str_param<'a>(p: &'a Value, key: &str) -> Result<&'a str> {
     p.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| ServerError::MissingParam(key.to_owned()))
+}
+
+/// An optional string param: `None` when it is absent or null.
+fn opt_str_param<'a>(p: &'a Value, key: &str) -> Option<&'a str> {
+    p.get(key).and_then(Value::as_str)
 }
 
 /// Token totals over some model calls.

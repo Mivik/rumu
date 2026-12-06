@@ -77,7 +77,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rumu_core::{
     Artifact, Branch, BranchId, BranchKind, BranchStatus, IoError, McpApp, Node, NodeBody, NodeId,
-    SessionId, SessionInfo, SessionStatus, TaskId, TaskInfo, Timestamp, TurnError,
+    SessionDirectives, SessionId, SessionInfo, SessionStatus, TaskId, TaskInfo, Timestamp,
+    TurnError,
 };
 use rumu_search::{Found, SessionIndex};
 use serde::{Deserialize, Serialize};
@@ -154,6 +155,10 @@ enum Record {
     /// per id wins. Written by the kernel so a restart can tell what it lost
     /// (the runtime table itself is not persisted).
     Task(Box<TaskInfo>),
+    /// The session's directives: the goal and the mode the user set, and the
+    /// task list of every branch that wrote one. A whole snapshot: the
+    /// latest record per session wins.
+    Directives(Box<SessionDirectives>),
     /// A record tag this build does not know (e.g. a retired record type):
     /// parsed and dropped so old journals still load.
     #[serde(other)]
@@ -190,6 +195,9 @@ struct SessionState {
     /// Background tasks by id, oldest first when read (see
     /// [`Store::tasks_of`]); their status is the latest record's.
     tasks: HashMap<TaskId, TaskInfo>,
+    /// What the session is set to do (see [`Store::directives_of`]); the
+    /// latest record's.
+    directives: Option<SessionDirectives>,
     /// Every blob a node references (see [`Store::referenced_blobs`]).
     blobs: HashSet<String>,
     /// The nodes; `None` while only the skeleton is in memory.
@@ -654,6 +662,34 @@ impl Store {
         Ok(())
     }
 
+    /// Record the session's directives (the goal and the mode, and the task
+    /// list of every branch that has one). The journal keeps the latest
+    /// record per session.
+    pub fn append_directives(
+        &self,
+        session: &SessionId,
+        dirs: &SessionDirectives,
+    ) -> Result<()> {
+        let mut st = self.lock();
+        if st.loaded(&session)?.is_none() {
+            return Ok(()); // a no-op on unknown sessions
+        }
+        let rec = Record::Directives(Box::new(dirs.clone()));
+        let bytes = self.append(session, &rec)?;
+        self.applied(&mut st, session, rec, bytes);
+        Ok(())
+    }
+
+    /// What the session is set to do, as its journal last recorded it.
+    pub fn directives_of(&self, session: &SessionId) -> Result<Option<SessionDirectives>> {
+        let st = self.lock();
+        Ok(match st.sessions.get(session) {
+            Some(Entry::Loaded(s)) => s.directives.clone(),
+            Some(Entry::Corrupt(msg)) => return Err(unreadable(session, msg)),
+            None => None,
+        })
+    }
+
     /// Every task recorded in `session`'s journal, oldest first.
     pub fn tasks_of(&self, session: &SessionId) -> Result<Vec<TaskInfo>> {
         let st = self.lock();
@@ -1106,6 +1142,7 @@ impl SessionState {
             info,
             branches: HashMap::new(),
             tasks: HashMap::new(),
+            directives: None,
             blobs: HashSet::new(),
             nodes: Some(HashMap::new()),
             bytes: 0,
@@ -1181,6 +1218,9 @@ impl SessionState {
             }
             Record::Task(info) => {
                 self.tasks.insert(info.id.clone(), *info);
+            }
+            Record::Directives(dirs) => {
+                self.directives = Some(*dirs);
             }
             Record::Unknown => {}
         }

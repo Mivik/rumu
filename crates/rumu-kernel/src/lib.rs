@@ -3,6 +3,7 @@
 
 mod compact;
 mod decide;
+mod directives;
 mod dispatch;
 mod error;
 mod fields;
@@ -19,6 +20,7 @@ mod title;
 mod turn;
 mod waker;
 
+pub use directives::todo_tool;
 pub use error::{Error, Result};
 pub use fields::extract_fields;
 pub use graph::{BranchSummary, Graph, Turn};
@@ -39,9 +41,9 @@ use crate::waker::{Waker, WakerKind};
 use rumu_core::kind;
 use rumu_core::{
     Branch, BranchId, BranchKind, BranchStatus, Content, Effect, Event, FilesReverted, Inbox, Node,
-    NodeBody, NodeId, PathState, Plugin, Post, Runtime, SYSTEM_SOURCE, SessionId, SessionInfo,
-    SessionRoot, SessionStatus, TaskId, Titles, ToolCall, ToolSpec, TurnError, WorkspaceUse,
-    Workspaces, now, tool_schema,
+    NodeBody, NodeId, PathState, Plugin, Post, Runtime, SYSTEM_SOURCE, SessionDirectives,
+    SessionId, SessionInfo, SessionRoot, SessionStatus, TaskId, Titles, ToolCall, ToolSpec,
+    TurnError, WorkspaceUse, Workspaces, now, tool_schema,
 };
 use rumu_store::Store;
 use serde_json::{Value, json};
@@ -216,6 +218,9 @@ pub(crate) struct Inner {
     /// An assistant's model, by deck id: what its paths run on with no
     /// `model.use` marker.
     pub assistant_model: AssistantModel,
+    /// What each session is set to do: the goal and the mode, and the task
+    /// list of every branch that wrote one (see [`crate::directives`]).
+    pub directives: HashMap<SessionId, SessionDirectives>,
 }
 
 /// Looks up an assistant's model by deck id.
@@ -240,6 +245,7 @@ impl Default for Inner {
             decisions: HashMap::new(),
             decision_seq: 0,
             assistant_model: Arc::new(|_| None),
+            directives: HashMap::new(),
         }
     }
 }

@@ -6,6 +6,7 @@
 
 mod addr;
 mod compaction;
+mod directives;
 mod error;
 mod event;
 mod ids;
@@ -22,6 +23,7 @@ mod workspace;
 
 pub use addr::*;
 pub use compaction::*;
+pub use directives::*;
 pub use error::*;
 pub use event::*;
 pub use ids::*;

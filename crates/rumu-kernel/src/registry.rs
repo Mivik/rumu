@@ -9,6 +9,7 @@ use std::sync::Arc;
 use rumu_core::{HookSpec, Plugin, ToolSpec, Workspace};
 use serde_json::{Value, json};
 
+use crate::directives::todo_tool;
 use crate::predicate::Pred;
 use crate::{BASE_SYSTEM, Error, Kernel, KernelInbox, TASK_INSTRUCTIONS, agent_tool};
 
@@ -108,13 +109,14 @@ impl Registry {
             }
             kept.push((m.name, p));
         }
-        // The kernel owns `agent`; it is not routed to a plugin.
-        // `delegate` is `agent`'s half for another assistant: routed,
-        // never listed.
+        // The kernel owns `agent` and `todo`; they are not routed to a
+        // plugin. `delegate` is `agent`'s half for another assistant:
+        // routed, never listed.
         system.push_str("\n\n");
         system.push_str(TASK_INSTRUCTIONS);
-        tools.retain(|t| t.name != "agent");
+        tools.retain(|t| t.name != "agent" && t.name != "todo");
         tools.push(agent_tool());
+        tools.push(todo_tool());
         // Advertise `background` only on tools that may run as a task.
         for t in &mut tools {
             if t.background
