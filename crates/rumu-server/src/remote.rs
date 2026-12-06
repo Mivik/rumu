@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{info, warn};
 use yawc::{Frame, HttpRequest, MaybeTlsStream, OpCode, Options, WebSocket};
 
@@ -49,6 +50,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The longest wait between attempts to reach a machine.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// How often a link pings its machine. A connection that died without a
+/// close (a NAT or network change dropping it) still takes writes, so
+/// only the missing answers tell.
+const HEARTBEAT: Duration = Duration::from_secs(10);
+
+/// How long a link may hear nothing from its machine before it counts as
+/// lost and connects again.
+const SILENCE: Duration = Duration::from_secs(25);
 
 fn unknown(name: &str) -> Response {
     (StatusCode::NOT_FOUND, format!("no machine `{name}`\n")).into_response()
@@ -173,8 +183,20 @@ pub fn uplink(
                         return;
                     }
                     let (mut u_tx, mut u_rx) = ws.split();
+                    let mut beat = tokio::time::interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
+                    beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                    let mut heard = Instant::now();
                     loop {
                         tokio::select! {
+                            _ = beat.tick() => {
+                                if heard.elapsed() > SILENCE {
+                                    warn!(machine = name, "machine stopped answering");
+                                    break;
+                                }
+                                if u_tx.send(Frame::ping("")).await.is_err() {
+                                    break;
+                                }
+                            },
                             out = up_rx.recv() => match out {
                                 Some((_, text)) => {
                                     if u_tx.send(Frame::text(text)).await.is_err() {
@@ -183,7 +205,7 @@ pub fn uplink(
                                 }
                                 None => return,
                             },
-                            frame = u_rx.next() => match frame {
+                            frame = u_rx.next() => match frame.inspect(|_| heard = Instant::now()) {
                                 Some(f) if f.opcode() == OpCode::Text => {
                                     let Some(out) = tagged(f.payload()) else { continue };
                                     if down.send(Frame::text(out)).await.is_err() {

@@ -131,16 +131,18 @@ export class RumuClient {
     void this.connect()
   }
 
-  /** Ping an open socket; no answer within `PROBE_TIMEOUT` means it is dead:
-   *  drop it and connect again right away. */
-  private async probe(): Promise<void> {
+  /** Ping the shown machine over an open socket; no answer within
+   *  `PROBE_TIMEOUT` means the socket, or this server's link to that
+   *  machine, is dead: drop the socket and connect again right away (the
+   *  links come anew with it). An unreachable machine answers at once. */
+  async probe(): Promise<void> {
     const ws = this.ws
     if (this.probing || !ws || ws.readyState !== WebSocket.OPEN) return
     this.probing = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const alive = await Promise.race([
       // Any answer will do, an error too (a server without `ping`).
-      this.request('ping', {}, '').then(
+      this.request('ping', {}).then(
         () => true,
         (e: unknown) => e instanceof RpcError,
       ),

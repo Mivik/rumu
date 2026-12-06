@@ -270,6 +270,8 @@ export function switchMachine(name: MachineName): Promise<void> {
   rumu.request('session.watch', { session: null }, left).catch(() => {})
   rumu.request('task.watch', { ids: [] }, left).catch(() => {})
   rumu.setTarget(name)
+  // The link to it may have died unnoticed while it was not shown.
+  void rumu.probe()
   return new Promise<void>((resolve) => {
     if (rumu.connected.value) return resolve()
     const stop = watch(rumu.connected, (up) => {
