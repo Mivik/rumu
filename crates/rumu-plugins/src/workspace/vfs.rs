@@ -109,11 +109,16 @@ fn files_of(pattern: &str) -> Vec<(String, &'static str)> {
         .collect()
 }
 
-/// A listing section: its title, then `  name — about` lines.
+/// A listing section: its title, then `  name — about` (`  name` when
+/// `about` is empty) lines.
 fn section(title: &str, lines: impl IntoIterator<Item = (String, String)>) -> String {
     let mut out = title.to_owned();
     for (name, about) in lines {
-        out.push_str(&format!("\n  {name} — {about}"));
+        if about.is_empty() {
+            out.push_str(&format!("\n  {name}"));
+        } else {
+            out.push_str(&format!("\n  {name} — {about}"));
+        }
     }
     out
 }
@@ -216,7 +221,9 @@ pub(crate) fn signature(name: &str, schema: &Value) -> String {
 
 /// A property's type, as short as a signature wants it.
 fn type_of(prop: &Value) -> String {
-    if let Some(values) = prop["enum"].as_array() {
+    if let Some(values) = prop["enum"].as_array()
+        && values.len() <= 5
+    {
         let names: Vec<String> = values.iter().map(Value::to_string).collect();
         return names.join(" | ");
     }

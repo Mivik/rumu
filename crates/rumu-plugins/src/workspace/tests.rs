@@ -1904,12 +1904,26 @@ async fn card_tools_read_write_validate_and_list() {
         .await
         .unwrap();
     assert!(
-        out.content.text.contains("@rumu:/cards/self/dev/y — plain"),
+        out.content
+            .text
+            .contains("@rumu:/cards/self/ — deck `main` ("),
+        "{}",
+        out.content.text
+    );
+
+    let out = plugin
+        .call_tool("list", json!({ "path": "@rumu:/cards/self" }), &cx)
+        .await
+        .unwrap();
+    assert!(
+        out.content
+            .text
+            .contains("@rumu:/cards/self/dev/y — \"plain\""),
         "{}",
         out.content.text
     );
     assert!(
-        out.content.text.contains("@rumu:/cards/self/x — dx"),
+        out.content.text.contains("@rumu:/cards/self/x — \"dx\""),
         "{}",
         out.content.text
     );
@@ -1929,10 +1943,26 @@ async fn card_tools_read_write_validate_and_list() {
         out.content.text
     );
     assert!(
-        !out.content.text.contains("@rumu:/cards/self/x — X"),
+        !out.content.text.contains("@rumu:/cards/self/x"),
         "{}",
         out.content.text
     );
+
+    // Reading a card directory pages its cards.
+    let all_self = plugin
+        .call_tool("list", json!({ "path": "@rumu:/cards/self" }), &cx)
+        .await
+        .unwrap();
+    let expected_second = entries(&all_self.content.text).lines().nth(1).unwrap();
+    let paged = plugin
+        .call_tool(
+            "read",
+            json!({ "path": "@rumu:/cards/self", "offset": 2, "limit": 1 }),
+            &cx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(paged.content.text.trim(), expected_second);
 }
 
 // ---------- the `@rumu` workspace: /sessions ----------
@@ -4045,6 +4075,109 @@ async fn sub_agent_tasks_nest_and_summarize_the_sub_agent() {
     assert!(!text.contains("no output yet"), "{text}");
 }
 
+/// `list @rumu:/tasks` keeps every running task (with its ancestor sub-agent)
+/// and the latest finished ones; `read` with `offset` / `limit` pages them all.
+#[tokio::test]
+async fn tasks_list_keeps_running_and_latest_finished_and_read_pages_all() {
+    use rumu_core::{BranchId, TaskId, TaskInfo, TaskKind, TaskStatus};
+    let home = tempfile::tempdir().unwrap();
+    let plugin = deck_plugin(home.path());
+    let host = FakeRuntime::arc();
+    let cx = host.cx();
+    let mk = |id: String, branch: BranchId, kind: TaskKind, status: TaskStatus| TaskInfo {
+        id: TaskId::from(id.as_str()),
+        session: cx.session.clone(),
+        branch,
+        call_id: format!("c-{id}"),
+        kind,
+        summary: id,
+        status,
+        started_at: 0,
+        ended_at: Some(1000),
+        truncated: false,
+        is_error: false,
+        result: None,
+        data: None,
+    };
+    let bash = |cmd: &str| TaskKind::Tool {
+        name: "bash".into(),
+        args_summary: cmd.into(),
+    };
+    let child_branch = BranchId::from("BCHILD");
+    let mut all = vec![
+        // Finished parent, started early, with a still-running child: both stay.
+        (
+            mk(
+                "t-parent".into(),
+                cx.branch.clone(),
+                TaskKind::Agent {
+                    child_branch: Some(child_branch.clone()),
+                },
+                TaskStatus::Done,
+            ),
+            String::new(),
+        ),
+        (
+            mk(
+                "t-live".into(),
+                child_branch,
+                bash("watch"),
+                TaskStatus::Running,
+            ),
+            String::new(),
+        ),
+    ];
+    for i in 0..30 {
+        all.push((
+            mk(
+                format!("t-{i:02}"),
+                cx.branch.clone(),
+                bash("echo"),
+                TaskStatus::Done,
+            ),
+            String::new(),
+        ));
+    }
+    host.tasks.lock().unwrap().extend(all);
+
+    let out = plugin
+        .call_tool("list", json!({ "path": "@rumu:/tasks" }), &cx)
+        .await
+        .unwrap();
+    let body = entries(&out.content.text);
+    let lines: Vec<&str> = body.lines().collect();
+    // 5 of the 30 finished `t-XX` tasks are dropped; `t-parent` stays for `t-live`.
+    assert!(
+        lines[0].starts_with("… 5 earlier finished tasks:") && lines[0].contains("pages all 32"),
+        "{}",
+        lines[0]
+    );
+    assert!(lines[1].starts_with("@rumu:/tasks/t-parent  ok"), "{body}");
+    assert!(
+        lines[2].starts_with("  @rumu:/tasks/t-live  running"),
+        "{body}"
+    );
+    assert!(lines[3].starts_with("@rumu:/tasks/t-05  ok"), "{body}");
+    assert!(
+        lines.last().unwrap().starts_with("@rumu:/tasks/t-29  ok"),
+        "{body}"
+    );
+    assert!(!body.contains("t-04 "), "{body}");
+
+    let paged = plugin
+        .call_tool(
+            "read",
+            json!({ "path": "@rumu:/tasks", "offset": 3, "limit": 2 }),
+            &cx,
+        )
+        .await
+        .unwrap();
+    let paged_lines: Vec<&str> = paged.content.text.lines().collect();
+    assert_eq!(paged_lines.len(), 2, "{}", paged.content.text);
+    assert!(paged_lines[0].starts_with("@rumu:/tasks/t-00  ok"));
+    assert!(paged_lines[1].starts_with("@rumu:/tasks/t-01  ok"));
+}
+
 /// `invoke` runs an object's action, checked against what its node declares.
 #[tokio::test]
 async fn invoke_runs_declared_actions_and_explains_the_rest() {
@@ -4364,6 +4497,17 @@ async fn mounts_need_a_grant_and_must_not_overlap() {
     // The mounted deck now feeds listing.
     let out = plugin
         .call_tool("list", json!({ "path": "@rumu:/cards" }), &cx)
+        .await
+        .unwrap();
+    assert!(
+        out.content
+            .text
+            .contains("@rumu:/cards/extra/ — deck `extra` ("),
+        "{}",
+        out.content.text
+    );
+    let out = plugin
+        .call_tool("list", json!({ "path": "@rumu:/cards/extra" }), &cx)
         .await
         .unwrap();
     assert!(

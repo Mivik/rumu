@@ -212,12 +212,37 @@ impl WorkspacePlugin {
         cx: &Cx,
     ) -> ToolResult<ToolOutput> {
         let cards = self.cards(cx)?;
+        let read_dir = || -> ToolResult<Option<ToolOutput>> {
+            let cap = if offset.is_none() && limit.is_none() {
+                super::tools::LIST_LIMIT
+            } else {
+                usize::MAX
+            };
+            let Some(out) = rumu_cards::list_dir(&cards, public, cap)? else {
+                return Ok(None);
+            };
+            slice_lines(out.content.text, offset, limit)
+                .map(ToolOutput::ok)
+                .map(Some)
+                .map_err(ToolError::model)
+        };
+        if cards
+            .mounts()
+            .iter()
+            .any(|m| m.point() == public.trim_matches('/'))
+            && let Some(out) = read_dir()?
+        {
+            return Ok(out);
+        }
         if let Some(err) = invalid_card_ref(&cards, public) {
             return Err(err);
         }
         let existing = match cards.load(public) {
             Ok(Some(c)) => c,
             Ok(None) => {
+                if let Some(out) = read_dir()? {
+                    return Ok(out);
+                }
                 let known: Vec<String> = cards.walk().unwrap_or_default();
                 return Err(no_card_err(public, &known));
             }
@@ -282,7 +307,8 @@ impl WorkspacePlugin {
     }
 
     /// The `list @rumu:/cards[/<prefix>]` output. At the root it names the
-    /// mount points; below one it lists its cards.
+    /// mount points; below one it lists its cards (`read` with `offset` /
+    /// `limit` pages them all).
     pub(super) async fn card_list(&self, prefix: &str, cx: &Cx) -> ToolResult<ToolOutput> {
         let cards = self.cards(cx)?;
         if cards.is_empty() {

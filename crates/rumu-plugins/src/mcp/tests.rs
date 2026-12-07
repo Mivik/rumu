@@ -104,7 +104,7 @@ async fn lists_reads_and_searches_the_bound_servers() {
         "{tools}"
     );
     assert!(
-        tools.contains("\n\nactions:\n  fake/echo(text: string) — Echo the given text back.\n"),
+        tools.contains("\n\nactions:\n  fake/echo(text: string) — \"Echo the given text back.\"\n"),
         "{tools}"
     );
     assert!(tools.contains("list_issues"), "{tools}");
@@ -611,7 +611,7 @@ async fn rules_narrow_a_servers_tools() {
     let st = rules(&["echo"]);
     assert!(
         text(list_server(&hub, &one_deck(st.clone()), "fake", []).await)
-            .ends_with("actions:\n  fake/echo(text: string) — Echo the given text back."),
+            .ends_with("actions:\n  fake/echo(text: string) — \"Echo the given text back.\""),
     );
     let decks = assistant_decks(home.path());
     set_assistant(&decks, st, &[]);
@@ -744,4 +744,61 @@ async fn views_are_recorded_and_reach_their_servers_tools() {
 
 fn text_of(out: ToolResult<ToolOutput>) -> String {
     out.unwrap().content.text
+}
+
+#[test]
+fn listing_caps_tool_count_quotes_descriptions_and_folds_large_enums() {
+    let mk = |name: String, desc: Option<String>, schema: Value| -> Tool {
+        let mut tool = Tool::new(
+            name,
+            desc.unwrap_or_default(),
+            schema.as_object().cloned().unwrap_or_default(),
+        );
+        if tool.description.as_deref() == Some("") {
+            tool.description = None;
+        }
+        tool
+    };
+    let long = format!("{}\nextra line", "a".repeat(120));
+    let big_enum = json!({
+        "type": "object",
+        "properties": {
+            "mode": { "type": "string", "enum": ["fast", "slow"] },
+            "country": { "type": "string", "enum": ["A", "B", "C", "D", "E", "F"] },
+        }
+    });
+    let mut tools = vec![
+        mk("t0".into(), Some(long), big_enum),
+        mk("t1".into(), None, json!({ "type": "object" })),
+    ];
+    for i in 2..30 {
+        tools.push(mk(
+            format!("t{i}"),
+            Some(format!("Tool {i}.")),
+            json!({ "type": "object" }),
+        ));
+    }
+    let mut lines = tool_lines("big", &tools);
+    lines.push(("mcp.read_resource(uri: string)".into(), "read one".into()));
+    let out = actions_section(lines);
+    let rendered: Vec<&str> = out.lines().collect();
+    // Title + 25 tools + "more" pointer + node action.
+    assert_eq!(rendered.len(), 1 + TOOLS_SHOWN + 2, "{out}");
+    assert!(
+        rendered[1].starts_with("  big/t0(mode?: \"fast\" | \"slow\", country?: string) — \"")
+            && rendered[1].ends_with("\"…(+40 chars)"),
+        "{}",
+        rendered[1]
+    );
+    assert_eq!(rendered[2], "  big/t1()");
+    assert!(
+        rendered[1 + TOOLS_SHOWN].contains("… 5 more tools")
+            && rendered[1 + TOOLS_SHOWN].contains("scope: \"@rumu:/mcp/big\""),
+        "{}",
+        rendered[1 + TOOLS_SHOWN]
+    );
+    assert_eq!(
+        rendered[2 + TOOLS_SHOWN],
+        "  mcp.read_resource(uri: string) — read one"
+    );
 }

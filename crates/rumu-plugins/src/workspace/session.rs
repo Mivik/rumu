@@ -166,10 +166,10 @@ fn session_lines(at: &At<'_>) -> ToolResult<Vec<String>> {
             ""
         };
         lines.push(format!(
-            "{WS}:/sessions/{}  {}  \"{}\"{current}{}",
+            "{WS}:/sessions/{}  {}  {}{current}{}",
             s.id,
             iso_local(s.updated_at),
-            s.title,
+            quote(&s.title, QUOTE_CHARS),
             at.p.session_owner(s, at.cx)?
         ));
     }

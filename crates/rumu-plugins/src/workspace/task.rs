@@ -1,7 +1,8 @@
 //! The `@rumu:/tasks` part of the `@rumu` workspace: the kernel's runtime task
 //! table, read-only.
 //!
-//! - `list /tasks` — every task of the current session;
+//! - `list /tasks` — running tasks and the latest finished ones of the
+//!   current session (`read` with `offset` / `limit` pages them all);
 //! - `read /tasks/<id>` — one task's summary: its status, the end of its
 //!   output, and its result once it ended; `task.kill` cancels it;
 //! - `read /tasks/<id>/output` — its whole buffered output (then its result),
@@ -13,8 +14,8 @@
 
 use async_trait::async_trait;
 use rumu_core::{
-    Cx, OUTPUT_LIMIT, RUMU_WORKSPACE, TaskId, TaskInfo, TaskKind, Timestamp, ToolError, ToolOutput,
-    now,
+    BranchId, Cx, OUTPUT_LIMIT, RUMU_WORKSPACE, TaskId, TaskInfo, TaskKind, Timestamp, ToolError,
+    ToolOutput, now,
 };
 use serde_json::Value;
 
@@ -25,13 +26,17 @@ use super::vfs::{ActionSpec, Approval, At, NoArgs, Node, Out};
 /// The `@rumu` result prefix.
 const WS: &str = RUMU_WORKSPACE;
 
+/// Finished tasks an unpaged `list /tasks` keeps alongside every running
+/// task; `read` with `offset` / `limit` pages them all.
+const LIST_TASKS: usize = 25;
+
 /// Output lines a task's summary ends with.
 const SUMMARY_LINES: usize = 20;
 
 /// Characters of the result a summary shows.
 const SUMMARY_RESULT: usize = 2_000;
 
-/// `/tasks`: every task of the current session.
+/// `/tasks`: the current session's tasks.
 pub(super) struct Tasks;
 
 #[async_trait]
@@ -41,11 +46,12 @@ impl Node for Tasks {
     }
 
     fn doc(&self, _at: &At<'_>) -> &'static str {
-        "This session's background tasks (`background: true` calls), oldest first, including \
-         ones an earlier run of rumu left behind (a task that was still running then is \
-         `lost`). One line each: address, status, how long it ran, what it runs; a sub-agent's \
-         own tasks are indented under it. `read @rumu:/tasks/<id>` summarizes one (for a \
-         sub-agent: what it is doing now); its `output` is the whole buffer."
+        "This session's background tasks (`background: true` calls), oldest first: every running \
+         task and the latest finished ones (`read` with `offset` / `limit` pages them all), \
+         including ones an earlier run of rumu left behind (a task that was still running then \
+         is `lost`). One line each: address, status, how long it ran, what it runs; a \
+         sub-agent's own tasks are indented under it. `read @rumu:/tasks/<id>` summarizes one \
+         (for a sub-agent: what it is doing now); its `output` is the whole buffer."
     }
 
     async fn list(&self, at: &At<'_>) -> Out {
@@ -54,46 +60,123 @@ impl Node for Tasks {
         if tasks.is_empty() {
             return Ok(format!("no tasks in session {session}").into());
         }
+        let shown = shown_tasks(&tasks);
+        let earlier = shown.iter().filter(|&&s| !s).count();
         let mut lines = Vec::new();
-        for t in tasks.iter().filter(|t| parent_of(&tasks, t).is_none()) {
-            let mut line = task_line(t, now());
-            if t.branch != at.cx.branch {
-                line.push_str(&format!(
-                    "  (on {})",
-                    rumu_core::branch_address(&t.session, &t.branch)
-                ));
-            }
-            lines.push(line);
-            nested_lines(&tasks, t, 1, &mut lines);
+        if earlier > 0 {
+            let noun = if earlier == 1 { "task" } else { "tasks" };
+            lines.push(format!(
+                "… {earlier} earlier finished {noun}: `read {WS}:/tasks` with `offset` / `limit` \
+                 pages all {}",
+                tasks.len()
+            ));
         }
+        lines.extend(render_task_lines(
+            &tasks,
+            &at.cx.branch,
+            Some(&shown),
+            now(),
+        ));
         Ok(lines.join("\n").into())
+    }
+
+    /// Unpaged, the listing; with `offset` / `limit`, the lines of every task.
+    async fn read(&self, at: &At<'_>, offset: Option<u64>, limit: Option<u64>) -> Out {
+        if offset.is_none() && limit.is_none() {
+            return self.listing(at).await;
+        }
+        let tasks = at.cx.history().tasks(&at.cx.session)?;
+        let lines = render_task_lines(&tasks, &at.cx.branch, None, now());
+        slice_lines(lines.join("\n"), offset, limit)
+            .map(ToolOutput::ok)
+            .map_err(ToolError::model)
     }
 }
 
-/// The sub-agent task whose branch owns `t`, if any.
-fn parent_of<'a>(tasks: &'a [TaskInfo], t: &TaskInfo) -> Option<&'a TaskInfo> {
-    tasks
-        .iter()
-        .find(|p| matches!(&p.kind, TaskKind::Agent { child_branch: Some(c) } if *c == t.branch))
+/// Which tasks an unpaged `list /tasks` keeps: every running task, the latest
+/// [`LIST_TASKS`] finished ones, and any ancestor sub-agent needed to indent
+/// them under.
+fn shown_tasks(tasks: &[TaskInfo]) -> Vec<bool> {
+    let mut shown: Vec<bool> = tasks.iter().map(|t| t.status.is_running()).collect();
+    let mut budget = LIST_TASKS;
+    for (i, t) in tasks.iter().enumerate().rev() {
+        if !t.status.is_running() && budget > 0 {
+            shown[i] = true;
+            budget -= 1;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for (i, t) in tasks.iter().enumerate() {
+            if shown[i]
+                && let Some(p) = parent_index(tasks, t)
+                && !shown[p]
+            {
+                shown[p] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    shown
 }
 
-/// The tasks of the sub-agent `t` runs, oldest first.
-fn children<'a>(tasks: &'a [TaskInfo], t: &TaskInfo) -> impl Iterator<Item = &'a TaskInfo> {
-    let child = match &t.kind {
-        TaskKind::Agent { child_branch } => child_branch.clone(),
-        TaskKind::Tool { .. } => None,
-    };
-    tasks
-        .iter()
-        .filter(move |c| child.as_ref() == Some(&c.branch))
+/// The index of the sub-agent task whose branch owns `t`, if any.
+fn parent_index(tasks: &[TaskInfo], t: &TaskInfo) -> Option<usize> {
+    tasks.iter().position(
+        |p| matches!(&p.kind, TaskKind::Agent { child_branch: Some(c) } if *c == t.branch),
+    )
+}
+
+/// Render the session's task tree (filtered by `shown`, when given).
+fn render_task_lines(
+    tasks: &[TaskInfo],
+    branch: &BranchId,
+    shown: Option<&[bool]>,
+    now: Timestamp,
+) -> Vec<String> {
+    let keep = |i: usize| shown.is_none_or(|s| s[i]);
+    let mut lines = Vec::new();
+    for (i, t) in tasks.iter().enumerate() {
+        if parent_index(tasks, t).is_some() || !keep(i) {
+            continue;
+        }
+        let mut line = task_line(t, now);
+        if t.branch != *branch {
+            line.push_str(&format!(
+                "  (on {})",
+                rumu_core::branch_address(&t.session, &t.branch)
+            ));
+        }
+        lines.push(line);
+        nested_lines(tasks, t, shown, 1, now, &mut lines);
+    }
+    lines
 }
 
 /// The lines of `t`'s sub-agent's tasks, indented `depth` levels, each
 /// followed by its own.
-fn nested_lines(tasks: &[TaskInfo], t: &TaskInfo, depth: usize, out: &mut Vec<String>) {
-    for c in children(tasks, t) {
-        out.push(format!("{}{}", "  ".repeat(depth), task_line(c, now())));
-        nested_lines(tasks, c, depth + 1, out);
+fn nested_lines(
+    tasks: &[TaskInfo],
+    t: &TaskInfo,
+    shown: Option<&[bool]>,
+    depth: usize,
+    now: Timestamp,
+    out: &mut Vec<String>,
+) {
+    let child = match &t.kind {
+        TaskKind::Agent { child_branch } => child_branch.as_ref(),
+        TaskKind::Tool { .. } => None,
+    };
+    let Some(child) = child else { return };
+    for (i, c) in tasks.iter().enumerate() {
+        if &c.branch != child || shown.is_some_and(|s| !s[i]) {
+            continue;
+        }
+        out.push(format!("{}{}", "  ".repeat(depth), task_line(c, now)));
+        nested_lines(tasks, c, shown, depth + 1, now, out);
     }
 }
 
@@ -286,7 +369,7 @@ fn summary(cx: &Cx, info: &TaskInfo, output: &str) -> Result<String, ToolError> 
     if let Some(child) = sub_agent(info) {
         let tasks = cx.history().tasks(&info.session)?;
         let mut nested = Vec::new();
-        nested_lines(&tasks, info, 1, &mut nested);
+        nested_lines(&tasks, info, None, 1, now, &mut nested);
         if !nested.is_empty() {
             text.push_str("\n\nits tasks:\n");
             text.push_str(&nested.join("\n"));

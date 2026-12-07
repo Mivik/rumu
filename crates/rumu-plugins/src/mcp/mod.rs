@@ -22,8 +22,8 @@ use rumu_cards::Decks;
 use rumu_cards::recall::{Doc, rank_docs};
 use rumu_core::{
     BranchId, Content, Cx, Decision, Event, HookOutput, HookSpec, Manifest, McpApp, McpAppContext,
-    McpAppCsp, McpStatus, PathState, Plugin, RUMU_WORKSPACE, SCRATCH_WORKSPACE, SessionId,
-    Structured, ToolError, ToolOutput, ToolResult, any_rules_enable,
+    McpAppCsp, McpStatus, PathState, Plugin, QUOTE_CHARS, RUMU_WORKSPACE, SCRATCH_WORKSPACE,
+    SessionId, Structured, ToolError, ToolOutput, ToolResult, any_rules_enable, quote,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,6 +38,8 @@ pub use hub::{McpHub, Server, Snapshot};
 const INSTRUCTIONS_LIMIT: usize = 2_000;
 /// Default `search` hits under `@rumu:/mcp`: each prints its schema.
 pub const SEARCH_LIMIT: usize = 5;
+/// Tools a server's listing shows by signature; the rest are counted.
+const TOOLS_SHOWN: usize = 25;
 /// Resources (and resource templates) a server's listing shows by URI; the
 /// rest are counted.
 const RESOURCES_SHOWN: usize = 100;
@@ -823,8 +825,9 @@ pub async fn list_servers(hub: &McpHub, mcp: &Servers) -> ToolOutput {
 }
 
 /// `list @rumu:/mcp/<server>`: its status, its resources, then its tools as
-/// its actions (`<server>/<tool>(…)` and a line each) and after them
-/// `actions`, the path's own.
+/// its actions (`<server>/<tool>(…)` and a quoted line each, the first
+/// [`TOOLS_SHOWN`] and a count of the rest) and after them `actions`, the
+/// path's own.
 pub async fn list_server(
     hub: &McpHub,
     mcp: &Servers,
@@ -832,11 +835,8 @@ pub async fn list_server(
     actions: impl IntoIterator<Item = (String, String)>,
 ) -> ToolResult<ToolOutput> {
     let (server, snap) = bound(hub, mcp, name).await?;
-    let lines = snap.tools.iter().map(|tool| {
-        let schema = Value::Object((*tool.input_schema).clone());
-        let sig = signature(&format!("{name}/{}", tool.name), &schema);
-        (sig, first_line(tool).to_owned())
-    });
+    let mut lines = tool_lines(name, &snap.tools);
+    lines.extend(actions);
     let mut out = format!(
         "MCP server `{name}`: {}; `read` it for its instructions and each tool's input schema. \
          Run a tool with `invoke` (no `path`).\n\n",
@@ -846,8 +846,37 @@ pub async fn list_server(
     if !resources.is_empty() {
         let _ = write!(out, "{resources}\n\n");
     }
-    out.push_str(&actions_section(lines.chain(actions)));
+    out.push_str(&actions_section(lines));
     Ok(out.into())
+}
+
+/// The tool entries of a server's `actions:` section: the first
+/// [`TOOLS_SHOWN`] with quoted descriptions, then a count of the rest.
+fn tool_lines(name: &str, tools: &[Tool]) -> Vec<(String, String)> {
+    let mut lines: Vec<(String, String)> = tools
+        .iter()
+        .take(TOOLS_SHOWN)
+        .map(|tool| {
+            let schema = Value::Object((*tool.input_schema).clone());
+            let sig = signature(&format!("{name}/{}", tool.name), &schema);
+            let desc = match first_line(tool) {
+                "" => String::new(),
+                line => quote(line, QUOTE_CHARS),
+            };
+            (sig, desc)
+        })
+        .collect();
+    if tools.len() > TOOLS_SHOWN {
+        lines.push((
+            format!(
+                "… {} more tools (`search` with `scope: \"{RUMU_WORKSPACE}:/mcp/{name}\"` finds \
+                 tools; `read {RUMU_WORKSPACE}:/mcp/{name}` has every schema)",
+                tools.len() - TOOLS_SHOWN
+            ),
+            String::new(),
+        ));
+    }
+    lines
 }
 
 /// The `resources:` and `resource templates:` sections of a server's

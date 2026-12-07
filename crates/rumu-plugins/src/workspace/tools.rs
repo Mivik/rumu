@@ -127,7 +127,7 @@ impl From<BashOutcome> for ToolOutput {
     }
 }
 
-pub(super) const LIST_LIMIT: usize = 100;
+pub(super) const LIST_LIMIT: usize = 40;
 /// The largest text file `show` snapshots (it renders in the page).
 const ARTIFACT_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// The largest other file `show` snapshots (media, downloads).

@@ -23,7 +23,7 @@
 //! The `search` tool itself, and memory (the catalog, recall, update
 //! notices), live in rumu-plugins' memory and workspace plugins.
 
-use rumu_core::{RUMU_WORKSPACE, ToolError, ToolOutput, ToolResult, quote};
+use rumu_core::{QUOTE_CHARS, RUMU_WORKSPACE, ToolError, ToolOutput, ToolResult, quote};
 use serde_json::Value;
 
 pub mod cache;
@@ -87,8 +87,8 @@ pub fn search_text(cards: &Cards, query: &str, args: &Value) -> ToolResult<ToolO
     Ok(text.into())
 }
 
-/// Summary chars shown on a card-search hit line.
-const SUMMARY_CHARS: usize = 80;
+/// Summary chars shown on a card-search or card-list line.
+const SUMMARY_CHARS: usize = QUOTE_CHARS;
 
 /// `@rumu:/cards/<path>` — the canonical address of a card in the mounted
 /// space (`<path>` is `self/dev/x`).
@@ -96,17 +96,70 @@ pub fn card_uri(path: &str) -> String {
     format!("{RUMU_WORKSPACE}:/cards/{}", path.trim_start_matches('/'))
 }
 
-/// Render the `list @rumu:/cards[/<prefix>]` output: one
-/// `@rumu:/cards/<path> — summary` line per card, never full text.
+/// Render `list @rumu:/cards`: one line per mounted deck, with its card count
+/// and its charter's summary.
+pub fn list_mounts(cards: &Cards) -> ToolResult<ToolOutput> {
+    let all = cards.rankable().map_err(|e| ToolError::Fatal(e.into()))?;
+    let mut lines = Vec::with_capacity(cards.mounts().len());
+    for m in cards.mounts() {
+        let point = m.point();
+        let count = all
+            .iter()
+            .filter(|(path, _)| card::under_prefix(path, point))
+            .count();
+        let noun = if count == 1 { "card" } else { "cards" };
+        let mut line = format!(
+            "{}/ — deck `{}` ({count} {noun})",
+            card_uri(point),
+            m.deck.meta.name
+        );
+        if let Some(d) = m.deck.summary() {
+            line.push_str(&format!(" — {}", quote(&d, SUMMARY_CHARS)));
+        }
+        lines.push(line);
+    }
+    Ok(lines.join("\n").into())
+}
+
+/// Render the `list @rumu:/cards[/<prefix>]` output: at the root, the mount
+/// points; below one, `@rumu:/cards/<path> — "<summary>"` lines, never full
+/// text.
 pub fn list_text(cards: &Cards, prefix: &str, limit: usize) -> ToolResult<ToolOutput> {
     let prefix = card::normalize_prefix(prefix);
+    if prefix.is_empty() {
+        return list_mounts(cards);
+    }
+    match list_under(cards, &prefix, limit)? {
+        Some(out) => Ok(out),
+        None => Ok(format!("no cards under `{prefix}`").into()),
+    }
+}
+
+/// List a card directory prefix when `prefix` is a mount point or holds cards
+/// (`None` when it is neither, so a mistyped card read still reports the
+/// missing card).
+pub fn list_dir(cards: &Cards, prefix: &str, limit: usize) -> ToolResult<Option<ToolOutput>> {
+    let prefix = card::normalize_prefix(prefix);
+    if prefix.is_empty() {
+        return list_mounts(cards).map(Some);
+    }
+    if let Some(out) = list_under(cards, &prefix, limit)? {
+        return Ok(Some(out));
+    }
+    if cards.mounts().iter().any(|m| m.point() == prefix) {
+        return Ok(Some(format!("no cards under `{prefix}`").into()));
+    }
+    Ok(None)
+}
+
+fn list_under(cards: &Cards, prefix: &str, limit: usize) -> ToolResult<Option<ToolOutput>> {
     let all = cards.rankable().map_err(|e| ToolError::Fatal(e.into()))?;
     let cards: Vec<(String, Card)> = all
         .into_iter()
-        .filter(|(path, _)| card::under_prefix(path, &prefix))
+        .filter(|(path, _)| card::under_prefix(path, prefix))
         .collect();
     if cards.is_empty() {
-        return Ok(format!("no cards under `{prefix}`").into());
+        return Ok(None);
     }
     let mut lines = Vec::new();
     for (path, c) in cards.iter().take(limit) {
@@ -115,18 +168,21 @@ pub fn list_text(cards: &Cards, prefix: &str, limit: usize) -> ToolResult<ToolOu
     let mut text = lines.join("\n");
     if cards.len() > limit {
         text.push_str(&format!(
-            "\n(+{} more; narrow the prefix or use search)",
-            cards.len() - limit
+            "\n… {} more: `read {}` with `offset: {}` pages them, or narrow the prefix / use \
+             `search`",
+            cards.len() - limit,
+            card_uri(prefix),
+            limit + 1
         ));
     }
-    Ok(text.into())
+    Ok(Some(text.into()))
 }
 
-/// One list line: `@rumu:/cards/<path> — summary`.
+/// One list line: `@rumu:/cards/<path> — "<summary>"`.
 pub fn card_line(path: &str, c: &Card) -> String {
     let mut line = card_uri(path);
     if let Some(d) = c.summary() {
-        line.push_str(&format!(" — {d}"));
+        line.push_str(&format!(" — {}", quote(&d, SUMMARY_CHARS)));
     }
     line
 }
@@ -272,11 +328,20 @@ mod tests {
         );
 
         // Prefix scoping and limits.
+        let mounts = list_mounts(&store).unwrap().content.text;
+        assert_eq!(mounts, "@rumu:/cards/self/ — deck `main` (4 cards)");
+
+        let paged = list_text(&store, "self", 2).unwrap().content.text;
+        assert!(
+            paged.contains("… 2 more: `read @rumu:/cards/self` with `offset: 3` pages them"),
+            "{paged}"
+        );
+
         let out = list_text(&store, "self/x", 100).unwrap();
         assert!(
             out.content
                 .text
-                .contains("@rumu:/cards/self/x — the kernel crate implements the agent loop"),
+                .contains("@rumu:/cards/self/x — \"the kernel crate implements the agent loop\""),
             "{}",
             out.content.text
         );
@@ -290,6 +355,7 @@ mod tests {
             "list must not leak whole bodies: {}",
             out.content.text
         );
+
         let out = search_text(&store, "agent", &serde_json::json!({ "limit": 1 })).unwrap();
         assert!(
             out.content.text.contains("(+1 more hits)"),

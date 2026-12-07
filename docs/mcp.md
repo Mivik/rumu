@@ -96,9 +96,9 @@ harnesses' own docs.
   - `list @rumu:/mcp/<server>`: its status; its resources (`uri — title:
     first line of the description (mime)`) and resource templates, when it
     declares `resources`, the first 100 of each and a count of the rest;
-    then its tools under `actions:`, one line each: the signature
-    (`fake/echo(text: string)`) and the first line of its description,
-    and last the path's own action `mcp.read_resource`.
+    then its tools under `actions:`, the first 25 and a count of the rest,
+    one line each: the signature (`fake/echo(text: string)`) and the quoted
+    first line of its description, and last the path's own actions.
   - `read @rumu:/mcp/<server>`: its `instructions`, then each tool's
     description and input schema, then its resources.
   - `search` with `scope: "@rumu:/mcp[/<server>]"`: BM25 over tool names,
