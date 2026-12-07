@@ -36,9 +36,7 @@
     "fold": "Collapse"
   },
   "running": {
-    "silent": "no output for {duration}",
-    "background": "To background",
-    "backgroundTitle": "Keep it running in the background"
+    "silent": "no output for {duration}"
   },
   "edit": {
     "created": "new file",

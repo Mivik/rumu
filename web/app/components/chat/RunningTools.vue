@@ -17,15 +17,13 @@ const opened = reactive(new Set<string>())
 // other call its args and output; a sub-agent's chip opens its transcript
 // beside the chat. A running `code` row shows its script's calls so far,
 // the same list it keeps once it ends.
-// A bash or invoke row can be moved to the background (`branch.background`):
-// the call goes on as a task and the reply stops waiting for it.
 // A call the model is still writing has a row already: its arguments fill
 // in as they stream, its dot breathes in the tool's color, and it keeps the
 // row (same key) once the call lands and runs.
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { t } from '../../i18n'
 import type { ActivityRunning } from '../../lib/store'
-import { findAgentChild, moveToBackground, openAgentView, state, useBranchView } from '../../lib/store'
+import { findAgentChild, openAgentView, state, useBranchView } from '../../lib/store'
 import { argsOf, bashExtraArgs, bashTimeout, displayCall } from '../../lib/toolrows'
 import { vFollow } from '../../lib/motion'
 import { argSummary, fmtThought, shortId } from '../../lib/util'
@@ -76,7 +74,6 @@ const rows = computed(() => {
       elapsed: draft ? '' : fmtThought(now.value - start),
       extra: bashExtraArgs(args),
       timeout: timeout === null ? null : fmtThought(timeout * 1000),
-      movable: !draft && (call.name === 'bash' || call.name === 'invoke'),
       stalled: quietFor >= STALL_MS ? fmtThought(quietFor) : null,
     }
   })
@@ -153,16 +150,6 @@ function tail(text: string): string {
           >
             {{ t('tools.row.openSubAgent') }}
           </Chip>
-          <span
-            v-if="r.movable && view.branch.value"
-            role="button"
-            tabindex="0"
-            class="rounded-xs px-1 text-micro text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
-            :title="t('tools.running.backgroundTitle')"
-            @click.stop="moveToBackground(view.branch.value)"
-            @keydown.enter.stop.prevent="moveToBackground(view.branch.value)"
-            >{{ t('tools.running.background') }}</span
-          >
           <span
             v-if="!r.draft"
             class="text-micro tabular-nums"

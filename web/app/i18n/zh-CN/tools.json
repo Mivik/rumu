@@ -36,9 +36,7 @@
     "fold": "收起"
   },
   "running": {
-    "silent": "{duration} 无输出",
-    "background": "转入后台",
-    "backgroundTitle": "转入后台继续运行"
+    "silent": "{duration} 无输出"
   },
   "edit": {
     "created": "新文件",
