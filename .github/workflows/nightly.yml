@@ -323,7 +323,13 @@ jobs:
               keep_alive true
               working_dir Dir.home
               process_type :interactive
-              environment_variables PATH: std_service_path_env
+              # TODO: Remove RUMU_HOME override once Mivik/rumu#15 is merged.
+              if OS.mac?
+                environment_variables PATH: std_service_path_env,
+                                      RUMU_HOME: "#{Dir.home}/Library/Application Support/rumu"
+              else
+                environment_variables PATH: std_service_path_env
+              end
               log_path var/"log/rumu.log"
               error_log_path var/"log/rumu.log"
             end
