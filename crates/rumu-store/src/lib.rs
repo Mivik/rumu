@@ -1421,7 +1421,7 @@ mod tests {
             let store = open();
             let (a, a_main, a_root) = mk_session(&store);
             let (b, _, _) = mk_session(&store);
-            let hello = note(&a, &a_root.id, rumu_core::Content::text("hello world"));
+            let hello = user(&a, &a_root.id, "hello world");
             store.append_node(&a_main.id, &hello).unwrap();
             assert_eq!(
                 hits(&store, std::slice::from_ref(&a.id)),
@@ -1430,11 +1430,7 @@ mod tests {
             (a, b, hello)
         };
         // Written behind the index's back: only a re-index finds it.
-        let late = note(
-            &b,
-            &b.main_branch.0.as_str().into(),
-            rumu_core::Content::text("hello"),
-        );
+        let late = user(&b, &b.main_branch.0.as_str().into(), "hello");
         let line = serde_json::to_string(&Record::Node {
             branch: None,
             node: Box::new(late.clone()),
@@ -1488,6 +1484,16 @@ mod tests {
                 source: "system".into(),
                 content,
             },
+        }
+    }
+
+    /// A user prompt: notes are not searchable.
+    fn user(session: &SessionInfo, parent: &NodeId, text: &str) -> Node {
+        Node {
+            body: NodeBody::User {
+                content: rumu_core::Content::text(text),
+            },
+            ..note(session, parent, rumu_core::Content::text(""))
         }
     }
 
