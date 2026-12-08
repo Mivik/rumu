@@ -228,7 +228,7 @@ async fn until_tool(log: &Log, id: &str) {
 }
 
 #[tokio::test]
-async fn a_background_tool_task_wakes_the_session_after_the_prompt() {
+async fn the_prompt_waits_for_a_background_tool_task_and_its_wake() {
     let script = r#"
 turns:
   - tool_calls:
@@ -239,13 +239,9 @@ turns:
     with_session(script, Answers::default(), async |cx, session, log| {
         let stop = prompt(&cx, &session, &log, "go", "go").await;
         assert_eq!(stop, StopReason::EndTurn);
-        assert_eq!(log.transcript(), "started.|go|");
-        // The task may run for good (a dev server), so the prompt does not
-        // wait for it; the turn its completion starts still reaches the client.
-        while !log.transcript().ends_with("done.") {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(log.transcript(), "started.|go|the task is done.");
+        // A background task without `watch` keeps the branch busy, so the
+        // prompt answers only after the turn its completion starts.
+        assert_eq!(log.transcript(), "started.the task is done.|go|");
     })
     .await;
 }
