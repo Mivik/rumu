@@ -1,10 +1,6 @@
 name: Nightly Release
 
 on:
-  # Temporary trigger for testing on the feature branch; remove before/after merge.
-  push:
-    branches:
-      - feat/nightly-release
   schedule:
     # Weekly on Sunday at 18:00 UTC (Monday 02:00 UTC+8).
     - cron: "0 18 * * 0"
@@ -19,7 +15,7 @@ concurrency:
 
 env:
   APP_IDENTIFIER: dev.rumu.app
-  TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'sjfhsjfh/homebrew-rumu' }}
+  TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'rumu-dev/homebrew-tap' }}
 
 jobs:
   check:
@@ -208,6 +204,10 @@ jobs:
     needs: [check, build]
     if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      sha_macos_arm: ${{ steps.publish.outputs.sha_macos_arm }}
+      sha_linux_x64: ${{ steps.publish.outputs.sha_linux_x64 }}
+      sha_linux_arm: ${{ steps.publish.outputs.sha_linux_arm }}
     steps:
       - uses: actions/checkout@v7
 
@@ -218,6 +218,7 @@ jobs:
           path: dist
 
       - name: Publish rolling nightly pre-release
+        id: publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -227,6 +228,16 @@ jobs:
           set -euo pipefail
           (cd dist && cat ./*.sha256 | sort > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+
+          sha_macos_arm="$(awk '{print $1}' dist/rumu-aarch64-apple-darwin.tar.gz.sha256)"
+          sha_linux_x64="$(awk '{print $1}' dist/rumu-x86_64-unknown-linux-gnu.tar.gz.sha256)"
+          sha_linux_arm="$(awk '{print $1}' dist/rumu-aarch64-unknown-linux-gnu.tar.gz.sha256)"
+
+          {
+            echo "sha_macos_arm=${sha_macos_arm}"
+            echo "sha_linux_x64=${sha_linux_x64}"
+            echo "sha_linux_arm=${sha_linux_arm}"
+          } >> "${GITHUB_OUTPUT}"
 
           git tag -f nightly "${GITHUB_SHA}"
           git push -f origin refs/tags/nightly
@@ -244,6 +255,12 @@ jobs:
           \`\`\`sh
           brew install ${TAP_REPO/homebrew-/}/rumu-nightly
           \`\`\`
+
+          ### Install via AUR (Arch Linux)
+
+          \`\`\`sh
+          yay -S rumu-nightly-bin
+          \`\`\`
           EOF
 
           if gh release view nightly >/dev/null 2>&1; then
@@ -259,94 +276,30 @@ jobs:
               --prerelease
           fi
 
-      - name: Verify Homebrew tap token
-        shell: bash
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
-            echo "::error::Missing required secret: HOMEBREW_TAP_TOKEN"
-            exit 1
-          fi
+  publish-homebrew:
+    needs: [check, release]
+    if: needs.check.outputs.should_release == 'true'
+    uses: ./.github/workflows/publish-homebrew.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      short_sha: ${{ needs.check.outputs.short_sha }}
+      release_tag: nightly
+      sha_macos_arm: ${{ needs.release.outputs.sha_macos_arm }}
+      sha_linux_x64: ${{ needs.release.outputs.sha_linux_x64 }}
+      sha_linux_arm: ${{ needs.release.outputs.sha_linux_arm }}
+      tap_repo: ${{ vars.HOMEBREW_TAP_REPO || 'rumu-dev/homebrew-tap' }}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
-      - name: Checkout Homebrew tap
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ env.TAP_REPO }}
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          path: homebrew-tap
-
-      - name: Update Homebrew formula
-        shell: bash
-        env:
-          VERSION: ${{ needs.check.outputs.version }}
-          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
-        run: |
-          set -euo pipefail
-          sha_macos_arm="$(awk '{print $1}' dist/rumu-aarch64-apple-darwin.tar.gz.sha256)"
-          sha_linux_x64="$(awk '{print $1}' dist/rumu-x86_64-unknown-linux-gnu.tar.gz.sha256)"
-          sha_linux_arm="$(awk '{print $1}' dist/rumu-aarch64-unknown-linux-gnu.tar.gz.sha256)"
-          base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly"
-
-          mkdir -p homebrew-tap/Formula
-          cat > homebrew-tap/Formula/rumu-nightly.rb <<EOF
-          class RumuNightly < Formula
-            desc "Small, calm AI agent with a good memory (nightly build)"
-            homepage "https://github.com/${GITHUB_REPOSITORY}"
-            version "${VERSION}"
-            license any_of: ["MIT", "Apache-2.0"]
-
-            on_macos do
-              on_arm do
-                url "${base_url}/rumu-aarch64-apple-darwin.tar.gz"
-                sha256 "${sha_macos_arm}"
-              end
-            end
-
-            on_linux do
-              on_intel do
-                url "${base_url}/rumu-x86_64-unknown-linux-gnu.tar.gz"
-                sha256 "${sha_linux_x64}"
-              end
-              on_arm do
-                url "${base_url}/rumu-aarch64-unknown-linux-gnu.tar.gz"
-                sha256 "${sha_linux_arm}"
-              end
-            end
-
-            def install
-              bin.install "rumu"
-            end
-
-            service do
-              run [opt_bin/"rumu"]
-              keep_alive true
-              working_dir Dir.home
-              process_type :interactive
-              # TODO: Remove RUMU_HOME override once Mivik/rumu#15 is merged.
-              if OS.mac?
-                environment_variables PATH: std_service_path_env,
-                                      RUMU_HOME: "#{Dir.home}/Library/Application Support/rumu"
-              else
-                environment_variables PATH: std_service_path_env
-              end
-              log_path var/"log/rumu.log"
-              error_log_path var/"log/rumu.log"
-            end
-
-            test do
-              assert_match "rumu ", shell_output("#{bin}/rumu --version")
-            end
-          end
-          EOF
-
-          cd homebrew-tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/rumu-nightly.rb
-          if git diff --cached --quiet; then
-            echo "Formula unchanged; nothing to push."
-            exit 0
-          fi
-          git commit -m "rumu-nightly ${VERSION} (${SHORT_SHA})"
-          git push
+  publish-aur:
+    needs: [check, release]
+    if: needs.check.outputs.should_release == 'true'
+    uses: ./.github/workflows/publish-aur.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      short_sha: ${{ needs.check.outputs.short_sha }}
+      release_tag: nightly
+      sha_linux_x64: ${{ needs.release.outputs.sha_linux_x64 }}
+      sha_linux_arm: ${{ needs.release.outputs.sha_linux_arm }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
