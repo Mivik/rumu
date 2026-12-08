@@ -1320,7 +1320,7 @@ impl Kernel {
     /// still queued, release the loop guard, and re-arm the debounce when an
     /// unseen wake item remains.
     pub(crate) async fn end_loop(self: &Arc<Self>, branch: &BranchId) {
-        if let Err(e) = self.flush_queue(branch).await {
+        if let Err(e) = self.flush_queue(branch, false).await {
             tracing::warn!(%branch, error = %e, "flushing after a failed turn failed");
         }
         let pending = {

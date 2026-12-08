@@ -398,7 +398,7 @@ impl Kernel {
                     "turn.started",
                     json!({ "branch": branch, "reason": "compact" }),
                 );
-                self.flush_queue(&branch).await?;
+                self.flush_queue(&branch, false).await?;
                 let done = self
                     .compact_now(&branch, CompactReason::Manual, focus.as_deref(), &token)
                     .await?;
@@ -488,12 +488,12 @@ impl Kernel {
             // the window, so llm.pre sees (and re-injects into) the new view;
             // then llm.pre (hooks may inject), then flush again so those notes
             // are on the path before projection.
-            self.flush_queue(&branch).await?;
+            self.flush_queue(&branch, true).await?;
             self.auto_compact(&branch, token).await?;
             let mut ev =
                 self.make_event(kind::LLM_PRE, session.clone(), branch.clone(), json!({}))?;
             self.dispatch(&mut ev, false).await?;
-            self.flush_queue(&branch).await?;
+            self.flush_queue(&branch, true).await?;
             // The request below projects everything just flushed; wake items
             // it carries have now been seen and must not start another turn.
             self.mark_wake_seen(&branch);
@@ -740,10 +740,10 @@ impl Kernel {
             self.end_moves(&branch);
 
             // Safe point: flush queued notes/markers.
-            self.flush_queue(&branch).await?;
+            self.flush_queue(&branch, true).await?;
         }
         // Whatever a post queued as the loop was ending is still written.
-        self.flush_queue(&branch).await?;
+        self.flush_queue(&branch, false).await?;
         outcome.stopped_early = !replied;
         Ok(outcome)
     }

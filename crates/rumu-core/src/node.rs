@@ -741,6 +741,22 @@ impl Structured for FilesReverted {
     const V: u32 = 1;
 }
 
+/// Payload of the `prompt.steered` note (v1) the kernel writes after a
+/// user's message that reached a running turn: its text asks the model to
+/// carry on with the task the message interrupted. The UI shows nothing for
+/// it, since the user's own message already shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptSteered {}
+
+impl Structured for PromptSteered {
+    const TAG: &'static str = "prompt.steered";
+    const V: u32 = 1;
+}
+
+/// What the `prompt.steered` note tells the model.
+pub const PROMPT_STEERED_TEXT: &str = "The user sent the message above while you were working. \
+Address it, then carry on with the task you were doing, unless the message changes or cancels it.";
+
 /// Payload of the `workspace.set` marker (v1): a sub-agent's
 /// `inherit.workspaces`, narrowing the workspaces the branch may address from
 /// here on (every registered one otherwise). The built-in `@rumu` and

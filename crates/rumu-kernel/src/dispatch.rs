@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use rumu_core::{BranchId, Cx, Decision, Event, HookOutput, kind};
+use rumu_core::{
+    BranchId, Content, Cx, Decision, Event, HookOutput, NodeBody, PROMPT_STEERED_TEXT,
+    PromptSteered, SYSTEM_SOURCE, Tagged, kind,
+};
 use serde_json::Value;
 
 use crate::{Kernel, Result, fields, host::KernelRuntime, registry::RegisteredHook};
@@ -162,8 +165,16 @@ impl Kernel {
         Ok(None)
     }
 
-    /// Flush queued notes/markers at a safe point.
-    pub(crate) async fn flush_queue(self: &Arc<Self>, branch: &BranchId) -> Result<()> {
+    /// Flush queued notes/markers at a safe point. `in_turn`: the running
+    /// turn carries on after this flush, so the user's last message in it
+    /// gets a `prompt.steered` note asking the model not to drop the task it
+    /// interrupted (a flush as the loop ends leaves it to start a turn of
+    /// its own).
+    pub(crate) async fn flush_queue(
+        self: &Arc<Self>,
+        branch: &BranchId,
+        in_turn: bool,
+    ) -> Result<()> {
         let queued = {
             self.inner
                 .lock()
@@ -172,8 +183,20 @@ impl Kernel {
                 .remove(branch)
                 .unwrap_or_default()
         };
-        for q in queued {
+        let last_prompt = queued.iter().rposition(|q| q.prompt).filter(|_| in_turn);
+        for (i, q) in queued.into_iter().enumerate() {
             self.append_body(branch, q.body, Some(q.id)).await?;
+            if Some(i) == last_prompt {
+                let note = NodeBody::Note {
+                    source: SYSTEM_SOURCE.into(),
+                    content: Content {
+                        text: PROMPT_STEERED_TEXT.into(),
+                        attachments: Vec::new(),
+                        data: Some(Tagged::new(&PromptSteered {})),
+                    },
+                };
+                self.append_body(branch, note, None).await?;
+            }
         }
         Ok(())
     }

@@ -36,13 +36,14 @@ function isRecallNote(n: Node): boolean {
  * (the composer's workspace chip shows the result), the empty
  * `card.import` recording a pinned card the introduction carried, and the
  * `model.use` / `model.reset` / `card.mount` / `card.unmount` state
- * markers (the composer and the tool row show those).
+ * markers (the composer and the tool row show those), and the
+ * `prompt.steered` note after a message sent mid-turn (the message shows).
  * Kept out of the timeline entirely — as an empty context item it would
  * split the activity run around it in two. */
 function isSilentMarker(n: Node): boolean {
   if (n.body.type !== 'note') return false
   const tag = n.body.content.data?.tag
-  if (tag === 'workspace.set') return true
+  if (tag === 'workspace.set' || tag === 'prompt.steered') return true
   if (n.body.content.text !== '') return false
   return (
     tag === 'session.root' ||

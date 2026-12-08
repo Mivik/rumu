@@ -4240,6 +4240,16 @@ async fn steering_prompt_while_busy_is_seen_by_the_running_turn() {
         })
         .collect();
     assert_eq!(users, ["first", "steer"]);
+    // Right after it, a note asks the model to carry on with its task.
+    let at = projections[1]
+        .iter()
+        .position(|n| matches!(&n.body, NodeBody::User { content } if content.text == "steer"))
+        .unwrap();
+    assert!(matches!(
+        &projections[1][at + 1].body,
+        NodeBody::Note { content, .. }
+            if content.data.as_ref().is_some_and(|d| d.tag == "prompt.steered")
+    ));
 }
 
 /// A queued steering prompt taken back before the safe point is never
@@ -4440,6 +4450,12 @@ async fn steering_prompt_starts_a_new_turn_if_the_turn_ended_first() {
         })
         .collect();
     assert_eq!(users, ["first", "steer"]);
+    // A message that starts its own turn interrupted nothing.
+    assert!(!nodes.iter().any(|n| matches!(
+        &n.body,
+        NodeBody::Note { content, .. }
+            if content.data.as_ref().is_some_and(|d| d.tag == "prompt.steered")
+    )));
 }
 
 /// `Cx::invoke` recursion is bounded.
