@@ -132,28 +132,17 @@ pub async fn revert_files(
     (plan, done)
 }
 
-/// The note telling the model what happened: the conversation rewound to
-/// before the prompt beginning `prompt` (`rewound`) or not, the files put
-/// back since it, and those still holding its changes. `None` when there is
-/// nothing to tell: no file was touched since.
-pub fn revert_note(
-    prompt: &str,
-    rewound: bool,
-    plan: &RevertPlan,
-    done: &[RevertFile],
-) -> Option<String> {
+/// The note telling the model that the user reverted the file changes made
+/// since their message beginning `prompt`: the files put back, and those
+/// still holding its changes. `None` when nothing was touched since. Only
+/// for a line that keeps that message: one rewound past it never saw the
+/// changes, and quoting the message would bring it back.
+pub fn revert_note(prompt: &str, plan: &RevertPlan, done: &[RevertFile]) -> Option<String> {
     if plan.files.is_empty() && plan.commands.is_empty() {
         return None;
     }
     let snippet = rumu_core::quote(prompt, rumu_core::QUOTE_CHARS);
-    let mut out = if rewound {
-        format!(
-            "The user rewound the conversation to before their message {snippet}. \
-             Of the file changes made after it:"
-        )
-    } else {
-        format!("The user reverted the file changes made since their message {snippet}:")
-    };
+    let mut out = format!("The user reverted the file changes made since their message {snippet}:");
     let ok = |a: RevertAction| {
         done.iter()
             .filter(move |f| f.error.is_none() && f.action == a)

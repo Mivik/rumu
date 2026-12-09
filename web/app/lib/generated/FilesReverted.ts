@@ -4,6 +4,6 @@ import type { FileRef } from "./FileRef";
 /**
  * Payload of the `workspace.revert` marker (v1): the user reverted the
  * file changes made since `since` (the time of the user message they
- * rewound to); `files` are the ones put back.
+ * reverted from); `files` are the ones put back.
  */
 export type FilesReverted = { since: number, files: Array<FileRef>, };

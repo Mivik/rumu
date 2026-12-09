@@ -907,8 +907,9 @@ impl Kernel {
             .await
     }
 
-    /// Record on `branch` that the user reverted the file changes since
-    /// `marker.from`, telling the model `text`.
+    /// Record on `branch`, which keeps the conversation, that the user
+    /// reverted the file changes since `marker.since`, telling the model
+    /// `text`.
     pub async fn record_revert(
         self: &Arc<Self>,
         branch: &BranchId,

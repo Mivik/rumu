@@ -1793,8 +1793,8 @@ which you can read, edit and `show`.",
         // Rewind to the user message `node` on `branch`: revert the picked
         // `files` ({ws, path}) of its plan, planned afresh, and with
         // `conversation` move the branch to just before the message (an
-        // edit's move; what it leaves stays a variant). The model is told on
-        // the branch. Refused while `branch` works.
+        // edit's move; what it leaves stays a variant). Only without it is the
+        // model told, on the branch. Refused while `branch` works.
         "branch.rewind" => {
             let branch: BranchId = str_param(p, "branch")?.into();
             let node: NodeId = str_param(p, "node")?.into();
@@ -1837,12 +1837,16 @@ which you can read, edit and `show`.",
                     path: f.path.clone(),
                 })
                 .collect();
-            let text = rumu_plugins::revert_note(&content.text, moved.is_some(), &plan, &done);
-            if let Some(text) = text.filter(|_| moved.is_some() || !reverted.is_empty()) {
-                let marker = rumu_core::FilesReverted {
-                    since: first.at,
-                    files: reverted,
-                };
+            // A line rewound past the message never saw these changes, so it
+            // is not told (nor shown the message); one that keeps it is.
+            let marker = rumu_core::FilesReverted {
+                since: first.at,
+                files: reverted,
+            };
+            if moved.is_none()
+                && !marker.files.is_empty()
+                && let Some(text) = rumu_plugins::revert_note(&content.text, &plan, &done)
+            {
                 kernel.record_revert(&branch, text, &marker).await?;
             }
             Ok(json!({ "files": done, "branch": moved }))

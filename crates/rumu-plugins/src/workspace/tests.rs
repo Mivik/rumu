@@ -471,7 +471,7 @@ async fn revert_undoes_the_recorded_writes() {
         "c1\nmine\n"
     );
 
-    let note = revert_note("do it", false, &plan, &done).unwrap();
+    let note = revert_note("do it", &plan, &done).unwrap();
     assert!(note.contains("restored: proj:b.txt"), "{note}");
     assert!(note.contains("deleted: proj:a.txt"), "{note}");
     assert!(note.contains("left as they are: proj:c.txt"), "{note}");
