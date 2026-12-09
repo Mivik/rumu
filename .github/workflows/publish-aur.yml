@@ -1,0 +1,154 @@
+name: Publish AUR Package
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      short_sha:
+        required: true
+        type: string
+      release_tag:
+        required: true
+        type: string
+      sha_linux_x64:
+        required: true
+        type: string
+      sha_linux_arm:
+        required: true
+        type: string
+      pkgname:
+        required: false
+        default: rumu-nightly-bin
+        type: string
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify AUR SSH key
+        shell: bash
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${AUR_SSH_PRIVATE_KEY:-}" ]]; then
+            echo "::error::Missing required secret: AUR_SSH_PRIVATE_KEY"
+            exit 1
+          fi
+
+      - name: Configure SSH for AUR
+        shell: bash
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.ssh"
+          chmod 700 "${HOME}/.ssh"
+          printf '%s\n' "${AUR_SSH_PRIVATE_KEY}" > "${HOME}/.ssh/aur"
+          chmod 600 "${HOME}/.ssh/aur"
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> "${HOME}/.ssh/known_hosts"
+
+      - name: Update AUR package
+        shell: bash
+        env:
+          GIT_SSH_COMMAND: ssh -i ~/.ssh/aur -o IdentitiesOnly=yes
+          VERSION: ${{ inputs.version }}
+          SHORT_SHA: ${{ inputs.short_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SHA_LINUX_X64: ${{ inputs.sha_linux_x64 }}
+          SHA_LINUX_ARM: ${{ inputs.sha_linux_arm }}
+          PKGNAME: ${{ inputs.pkgname }}
+          AUR_MAINTAINER: ${{ vars.AUR_MAINTAINER || 'rumu contributors' }}
+          AUR_EMAIL: ${{ vars.AUR_EMAIL || 'noreply@rumu.dev' }}
+        run: |
+          set -euo pipefail
+          # AUR pkgver cannot contain hyphens.
+          pkgver="${VERSION//-/.}"
+          base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+
+          git clone "ssh://aur@aur.archlinux.org/${PKGNAME}.git" aur-repo
+          cd aur-repo
+          git checkout -B master
+
+          cat > rumu.service <<'EOF'
+          [Unit]
+          Description=rumu AI agent server
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          ExecStart=/usr/bin/rumu
+          Restart=on-failure
+          RestartSec=5
+
+          [Install]
+          WantedBy=default.target
+          EOF
+          sha_service="$(sha256sum rumu.service | awk '{print $1}')"
+
+          cat > PKGBUILD <<EOF
+          # Maintainer: ${AUR_MAINTAINER} <${AUR_EMAIL}>
+          pkgname=${PKGNAME}
+          pkgver=${pkgver}
+          pkgrel=1
+          pkgdesc="Small, calm AI agent with a good memory (nightly build)"
+          arch=('x86_64' 'aarch64')
+          url="https://github.com/${GITHUB_REPOSITORY}"
+          license=('MIT' 'Apache-2.0')
+          provides=('rumu')
+          conflicts=('rumu')
+          source=('rumu.service')
+          sha256sums=('${sha_service}')
+          source_x86_64=("\${pkgname}-\${pkgver}-x86_64.tar.gz::${base_url}/rumu-x86_64-unknown-linux-gnu.tar.gz")
+          sha256sums_x86_64=('${SHA_LINUX_X64}')
+          source_aarch64=("\${pkgname}-\${pkgver}-aarch64.tar.gz::${base_url}/rumu-aarch64-unknown-linux-gnu.tar.gz")
+          sha256sums_aarch64=('${SHA_LINUX_ARM}')
+
+          package() {
+            install -Dm755 "\${srcdir}/rumu" "\${pkgdir}/usr/bin/rumu"
+            install -Dm644 "\${srcdir}/rumu.service" "\${pkgdir}/usr/lib/systemd/user/rumu.service"
+            install -Dm644 "\${srcdir}/LICENSE-MIT" "\${pkgdir}/usr/share/licenses/\${pkgname}/LICENSE-MIT"
+            install -Dm644 "\${srcdir}/LICENSE-APACHE" "\${pkgdir}/usr/share/licenses/\${pkgname}/LICENSE-APACHE"
+          }
+          EOF
+
+          cat > .SRCINFO <<EOF
+          pkgbase = ${PKGNAME}
+          	pkgdesc = Small, calm AI agent with a good memory (nightly build)
+          	pkgver = ${pkgver}
+          	pkgrel = 1
+          	url = https://github.com/${GITHUB_REPOSITORY}
+          	arch = x86_64
+          	arch = aarch64
+          	license = MIT
+          	license = Apache-2.0
+          	provides = rumu
+          	conflicts = rumu
+          	source = rumu.service
+          	sha256sums = ${sha_service}
+          	source_x86_64 = ${PKGNAME}-${pkgver}-x86_64.tar.gz::${base_url}/rumu-x86_64-unknown-linux-gnu.tar.gz
+          	sha256sums_x86_64 = ${SHA_LINUX_X64}
+          	source_aarch64 = ${PKGNAME}-${pkgver}-aarch64.tar.gz::${base_url}/rumu-aarch64-unknown-linux-gnu.tar.gz
+          	sha256sums_aarch64 = ${SHA_LINUX_ARM}
+
+          pkgname = ${PKGNAME}
+          EOF
+
+          git config user.name "${AUR_MAINTAINER}"
+          git config user.email "${AUR_EMAIL}"
+          git add PKGBUILD .SRCINFO rumu.service
+          if git diff --cached --quiet; then
+            echo "AUR package unchanged; nothing to push."
+            exit 0
+          fi
+          git commit -m "${PKGNAME} ${pkgver} (${SHORT_SHA})"
+          git push -u origin master
+
+      - name: Clean up SSH key
+        if: always()
+        shell: bash
+        run: rm -f "${HOME}/.ssh/aur"
