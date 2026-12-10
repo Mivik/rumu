@@ -206,7 +206,16 @@ async fn installs_updates_and_removes_a_repository() {
     let home = tempfile::tempdir().unwrap();
     let git = |dir: &Path, args: &[&str]| {
         std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            // Signing off: a throwaway commit in a temp repo must not wait on
+            // the user's gpg key (or on a prompt nobody is there to answer).
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
             .args(args)
             .current_dir(dir)
             .output()

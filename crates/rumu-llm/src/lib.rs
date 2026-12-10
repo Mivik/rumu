@@ -1244,13 +1244,36 @@ fn project_from(
                         }),
                     })
                 };
-                // A batch's results are consecutive on the path (markers in
-                // between project nothing).
-                match messages.last_mut() {
-                    Some(m) if m.role == ChatRole::Tool => m.content.push(response),
-                    _ => messages.push(ChatMessage::tool(MessageContent::from_parts(vec![
-                        response,
-                    ]))),
+                // A result goes right after the assistant message that
+                // made its call. On the path the results of a batch are
+                // consecutive (markers between them project nothing), but a
+                // note can land between a call and its result - a recall, or
+                // the error result a failed turn leaves behind. Appending the
+                // result there would put a user message between a call and
+                // its answer, which providers reject outright (400).
+                match call_position(&messages, call_id) {
+                    Some(at) => {
+                        let mut i = at + 1;
+                        while i < messages.len() && messages[i].role == ChatRole::Tool {
+                            i += 1;
+                        }
+                        if i > at + 1 {
+                            messages[i - 1].content.push(response);
+                        } else {
+                            messages.insert(
+                                at + 1,
+                                ChatMessage::tool(MessageContent::from_parts(vec![response])),
+                            );
+                        }
+                    }
+                    // No call on the path to answer: keep the result where it
+                    // is, so the model still sees what happened.
+                    None => match messages.last_mut() {
+                        Some(m) if m.role == ChatRole::Tool => m.content.push(response),
+                        _ => messages.push(ChatMessage::tool(MessageContent::from_parts(vec![
+                            response,
+                        ]))),
+                    },
                 }
             }
             // A plugin invoke's result is trace-only: it has no model
@@ -1296,6 +1319,13 @@ fn project_from(
         }));
     }
     req
+}
+
+/// Where the assistant message that called `call_id` sits in `messages`.
+fn call_position(messages: &[ChatMessage], call_id: &str) -> Option<usize> {
+    messages
+        .iter()
+        .position(|m| m.content.tool_calls().iter().any(|c| c.call_id == *call_id))
 }
 
 /// Whether a node projects to anything (markers do not).
@@ -2188,6 +2218,122 @@ mod tests {
             text: "t".into(),
             signature: Some(signature.into()),
         }
+    }
+
+    /// A note landing between a call and its result must not push a user
+    /// message into the pair: providers reject a tool message that is not
+    /// right after the assistant message that made the call. That is what a
+    /// failed turn leaves behind (the error result is appended at the head,
+    /// after whatever note came in), and it used to fail every retry with a
+    /// 400.
+    #[test]
+    fn a_note_between_a_call_and_its_result_keeps_the_pair() {
+        let nodes = vec![
+            node(NodeBody::User {
+                content: rumu_core::Content::text("go"),
+            }),
+            assistant(vec![], false, &["c1"]),
+            node(NodeBody::Note {
+                source: "memory".into(),
+                content: rumu_core::Content::text("a recall"),
+            }),
+            node(NodeBody::ToolResult {
+                call_id: "c1".into(),
+                content: rumu_core::Content::text("turn failed"),
+                is_error: true,
+                invoke: None,
+            }),
+        ];
+        let m = &project(ANTHROPIC, "SYSTEM", &[], &nodes, None).messages;
+        let roles: Vec<ChatRole> = m.iter().map(|m| m.role.clone()).collect();
+        // The result answers its call directly; the note keeps its place
+        // after the batch.
+        assert_eq!(
+            roles,
+            vec![
+                ChatRole::User,
+                ChatRole::Assistant,
+                ChatRole::Tool,
+                ChatRole::User
+            ]
+        );
+        assert_eq!(m[2].content.tool_responses()[0].call_id, "c1");
+        assert!(
+            m[3].content
+                .first_text()
+                .is_some_and(|t| t.contains("a recall"))
+        );
+    }
+
+    /// The same, with a user message: a prompt steered in while a question
+    /// was still open lands between the call and its result (the shape a
+    /// failed `ask` leaves in a real session), and used to 400 every retry.
+    #[test]
+    fn a_steered_prompt_between_a_call_and_its_result_keeps_the_pair() {
+        let nodes = vec![
+            node(NodeBody::User {
+                content: rumu_core::Content::text("ask me"),
+            }),
+            assistant(vec![], false, &["c1"]),
+            node(NodeBody::User {
+                content: rumu_core::Content::text("go on"),
+            }),
+            node(NodeBody::ToolResult {
+                call_id: "c1".into(),
+                content: rumu_core::Content::text("turn failed"),
+                is_error: true,
+                invoke: None,
+            }),
+        ];
+        let m = &project(ANTHROPIC, "SYSTEM", &[], &nodes, None).messages;
+        let roles: Vec<ChatRole> = m.iter().map(|m| m.role.clone()).collect();
+        assert_eq!(
+            roles,
+            vec![
+                ChatRole::User,
+                ChatRole::Assistant,
+                ChatRole::Tool,
+                ChatRole::User
+            ]
+        );
+        assert_eq!(m[2].content.tool_responses()[0].call_id, "c1");
+        assert!(m[3].content.first_text().is_some_and(|t| t == "go on"));
+    }
+
+    /// Two results of one batch stay one message even when a note sits
+    /// between them.
+    #[test]
+    fn a_note_between_two_results_keeps_one_message() {
+        let nodes = vec![
+            node(NodeBody::User {
+                content: rumu_core::Content::text("go"),
+            }),
+            assistant(vec![], false, &["c1", "c2"]),
+            result("c1"),
+            node(NodeBody::Note {
+                source: "memory".into(),
+                content: rumu_core::Content::text("a recall"),
+            }),
+            result("c2"),
+        ];
+        let m = &project(ANTHROPIC, "SYSTEM", &[], &nodes, None).messages;
+        let roles: Vec<ChatRole> = m.iter().map(|m| m.role.clone()).collect();
+        assert_eq!(
+            roles,
+            vec![
+                ChatRole::User,
+                ChatRole::Assistant,
+                ChatRole::Tool,
+                ChatRole::User
+            ]
+        );
+        let ids: Vec<&str> = m[2]
+            .content
+            .tool_responses()
+            .iter()
+            .map(|r| r.call_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["c1", "c2"]);
     }
 
     #[test]

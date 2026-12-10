@@ -85,7 +85,7 @@ pub async fn boot(home: &Path) -> Result<Booted> {
         workspaces.clone(),
         mcp.clone(),
         skills.clone(),
-        &[rumu_kernel::agent_tool()],
+        &[rumu_kernel::agent_tool(), rumu_kernel::todo_tool()],
     ));
     let genai = Arc::new(GenaiLlm::default().with_blobs(blobs.clone()));
     let settings = Arc::new(

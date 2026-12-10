@@ -28,5 +28,8 @@
   "moveSession": "移动会话失败",
   "answer": "回答失败",
   "compact": "压缩上下文失败",
-  "revert": "撤销文件改动失败"
+  "revert": "撤销文件改动失败",
+  "loadingDirectives": "加载会话指令失败",
+  "settingGoal": "设定目标失败",
+  "settingMode": "切换模式失败"
 }

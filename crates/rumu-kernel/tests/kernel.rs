@@ -977,7 +977,7 @@ async fn tool_calling_turn() {
             .iter()
             .map(|t| t.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["agent", "plus"]
+        vec!["agent", "plus", "todo"]
     );
     assert!(kernel.system_prompt().contains("You have the calc plugin."));
 }
@@ -1011,9 +1011,9 @@ async fn set_plugins_swaps_tools_and_leaves_out_bad_matchers() {
         "{rejected:?}"
     );
     let names = |k: &Kernel| k.tools().into_iter().map(|t| t.name).collect::<Vec<_>>();
-    assert_eq!(names(&kernel), ["agent", "plus"]);
+    assert_eq!(names(&kernel), ["agent", "plus", "todo"]);
     assert!(kernel.set_plugins(vec![]).is_empty());
-    assert_eq!(names(&kernel), ["agent"]);
+    assert_eq!(names(&kernel), ["agent", "todo"]);
     assert!(!kernel.system_prompt().contains("calc plugin"));
 }
 

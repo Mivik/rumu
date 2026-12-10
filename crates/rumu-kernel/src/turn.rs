@@ -10,8 +10,9 @@ use rumu_core::kind;
 use rumu_core::{
     Branch, BranchId, BranchKind, BranchStatus, CODE_DENIED_TOOLS, Call, CallStats, CompactReason,
     Content, Cx, Effort, Inherit, InheritContext, InnerCall, Invoke, ModelPick, ModelUse, NodeBody,
-    NodeId, RUMU_WORKSPACE, SYSTEM_SOURCE, SessionId, Tagged, ToolCall, ToolError, ToolOutput,
-    TurnError, WorkspaceSet, WorkspaceTarget, WorkspaceUse, parse_args, truncate_output,
+    NodeId, RUMU_WORKSPACE, SYSTEM_SOURCE, SessionId, Tagged, TodoList, ToolCall, ToolError,
+    ToolOutput, TurnError, WorkspaceSet, WorkspaceTarget, WorkspaceUse, parse_args,
+    truncate_output,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -507,6 +508,9 @@ impl Kernel {
             let pick = crate::compact::pick(&model);
             let nodes = rumu_core::view(&path);
             let registry = self.registry();
+            // The frozen system prompt, plus what this session is set to do
+            // (its goal, its task list, the plan mode it may be in).
+            let system = self.system_for(&session, &branch, &registry.system);
             let streamed = Arc::new(AtomicBool::new(false));
             let on_delta = {
                 let k = self.clone();
@@ -581,7 +585,7 @@ impl Kernel {
                     // Abort wins even if the call is also ready.
                     biased;
                     _ = token.cancelled() => break None,
-                    r = self.llm.complete(pick, &registry.system, &registry.tools, &nodes, on_delta.clone()) => {
+                    r = self.llm.complete(pick, &system, &registry.tools, &nodes, on_delta.clone()) => {
                         match r {
                             Ok(resp) => break Some(Ok(resp)),
                             // Too long for the window: compact and project
@@ -822,6 +826,37 @@ impl Kernel {
                     ToolOutput::err(format!(
                         "tool `{name}` is not available from a plugin invoke"
                     ))
+                } else if crate::directives::PLAN_MODE_DENIED_TOOLS.contains(&name.as_str())
+                    && self.is_planning(session)
+                {
+                    // In plan mode the session proposes; it does not act.
+                    ToolOutput::err(crate::directives::plan_mode_refusal(&name))
+                } else if name == "todo" {
+                    // Kernel built-in (not routed to a plugin): the model's
+                    // own task list for this branch.
+                    match crate::directives::todo_from_args(&args) {
+                        Err(e) => ToolOutput::err(e),
+                        Ok(list) => match self.set_todo(branch, list.clone()) {
+                            Err(e) => ToolOutput::err(format!("todo failed: {e}")),
+                            // A finished list is dropped, not kept: the answer
+                            // says so, and carries an empty list for the web to
+                            // clear the checklist with.
+                            Ok(_) if list.is_spent() => {
+                                let text = if list.items.is_empty() {
+                                    "the task list is empty".to_owned()
+                                } else {
+                                    let (done, _) = list.counts();
+                                    format!("all {done} tasks are done, so the list is cleared")
+                                };
+                                ToolOutput::ok(text).with_data(&TodoList::default())
+                            }
+                            Ok(_) => ToolOutput::ok(format!(
+                                "the task list is now:\n{}",
+                                list.to_prompt()
+                            ))
+                            .with_data(&list),
+                        },
+                    }
                 } else if name == "agent" {
                     // Kernel built-in (not routed to a plugin). The sub-agent
                     // owns its cancellation: the child branch's token is a

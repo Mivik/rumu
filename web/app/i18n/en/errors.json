@@ -28,5 +28,8 @@
   "moveSession": "Couldn't move the session",
   "answer": "Answering failed",
   "compact": "Couldn't compact the context",
-  "revert": "Couldn't revert the file changes"
+  "revert": "Couldn't revert the file changes",
+  "loadingDirectives": "Couldn't load the session's directives",
+  "settingGoal": "Couldn't set the goal",
+  "settingMode": "Couldn't change the mode"
 }

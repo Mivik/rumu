@@ -315,7 +315,11 @@
     "menu": "命令",
     "compact": "压缩上下文",
     "compactArg": "侧重点（可选）",
-    "btwArg": "问题"
+    "btwArg": "问题",
+    "goal": "设定会话的目标",
+    "goalArg": "目标（可选）",
+    "plan": "切换到计划模式",
+    "planArg": "开 / 关（可选）"
   },
   "compaction": {
     "line": "上下文已压缩 · {before} → {after} tok",
@@ -334,5 +338,26 @@
     "assumed": "窗口大小未知，按 {n} 计",
     "compact": "立即压缩",
     "stats": "在统计中查看"
+  },
+  "directives": {
+    "goal": "目标",
+    "goalSet": "目标已设定",
+    "goalCleared": "目标已清除",
+    "noGoal": "尚未设定目标",
+    "goalPlaceholder": "这个会话要达成什么？",
+    "goalTitle": "会话的目标——点击修改",
+    "clearGoal": "清除目标",
+    "plan": "计划模式",
+    "planTitle": "计划模式：模型先给出计划，在你离开该模式前不动任何东西",
+    "planOn": "已进入计划模式",
+    "planOff": "已退出计划模式",
+    "planUsage": "用 /plan、/plan on 或 /plan off",
+    "todo": "任务",
+    "todoCount": "已完成 {done} / {total}",
+    "status": {
+      "pending": "未开始",
+      "in_progress": "进行中",
+      "done": "已完成"
+    }
   }
 }

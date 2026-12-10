@@ -40,6 +40,12 @@
 // opens with a known command has it marked behind the writing — what may
 // follow it ghosted in until something does.
 //
+// Two of the commands set what the session is to do rather than saying
+// something in it: `/goal <text>` gives it a goal (bare, it shows the one
+// there is; `clear` takes it away) and `/plan` switches it between working
+// and planning. Neither reaches the conversation: the composer asks the
+// server and says what came of it.
+//
 // Editing a sent message (`editTarget`) loads its text and images here, the
 // draft set aside until the edit is resent or cancelled; sending forks from
 // just before the message (store.editPrompt).
@@ -56,16 +62,20 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import { t } from '../../i18n'
 import {
   compactBranch,
+  directives,
   editPrompt,
   landingAssistant,
+  otherMode,
   sendPrompt,
+  setGoal,
+  setMode,
   state,
   stopTurn,
   takeBackPrompt,
   useBranchView,
 } from '../../lib/store'
 import type { PromptAttachment } from '../../lib/store'
-import type { Attachment, Content, Node as TreeNode } from '../../lib/types'
+import type { Attachment, Content, Node as TreeNode, SessionMode } from '../../lib/types'
 import { kindOf, sniffFile, typedText, uploadBlob, withLeadingAnchors } from '../../lib/attachments'
 import { composerFocus, editTarget as mainEdit, openLightbox, toast } from '../../lib/state/ui'
 import { askSide, openSide, quoteBlock } from '../../lib/state/side'
@@ -90,6 +100,18 @@ import ModelPicker from './ModelPicker.vue'
 import QuoteTray from './QuoteTray.vue'
 
 const MAX_ATTACHMENTS = 20
+
+/** The words `/goal` takes as "no goal at all". */
+const GOAL_CLEAR = new Set(['clear', 'off', 'none'])
+
+/** The mode `/plan <arg>` asks for: the other one when bare, the one it
+ *  names when it names one, and null when it names neither. */
+function planMode(arg: string): SessionMode | null {
+  if (!arg) return otherMode(directives.mode)
+  if (arg === 'on' || arg === 'plan') return 'plan'
+  if (arg === 'off' || arg === 'normal') return 'normal'
+  return null
+}
 
 const view = useBranchView()
 const { busy: isBusy, queued: queuedPrompts } = view
@@ -437,6 +459,41 @@ async function submit(): Promise<void> {
     draft.value = ''
     openSide(view.aside, null, quote)
     if (question && !(await askSide(view.aside, question))) draft.value = text
+    return
+  }
+  // `/goal [text]` sets the session's goal; bare, it shows the one there
+  // is, and `clear` takes it away.
+  const goal = /^\/goal(?:\s+([\s\S]*))?$/.exec(text)
+  if (goal && !target && !items.length && state.sessionId) {
+    const arg = goal[1]?.trim() ?? ''
+    if (!arg) {
+      draft.value = ''
+      toast('info', directives.goal ? directives.goal.text : t('chat.directives.noGoal'))
+      return
+    }
+    const clears = GOAL_CLEAR.has(arg.toLowerCase())
+    draft.value = ''
+    if (!(await setGoal(clears ? null : arg))) {
+      draft.value = text
+      return
+    }
+    toast('info', clears ? t('chat.directives.goalCleared') : t('chat.directives.goalSet'))
+    return
+  }
+  // `/plan [on|off]` switches the session's working mode; bare, it toggles.
+  const plan = /^\/plan(?:\s+([\s\S]*))?$/.exec(text)
+  if (plan && !target && !items.length && state.sessionId) {
+    const mode = planMode(plan[1]?.trim().toLowerCase() ?? '')
+    if (!mode) {
+      toast('info', t('chat.directives.planUsage'))
+      return
+    }
+    draft.value = ''
+    if (!(await setMode(mode))) {
+      draft.value = text
+      return
+    }
+    toast('info', mode === 'plan' ? t('chat.directives.planOn') : t('chat.directives.planOff'))
     return
   }
   // `/name [arg]` runs a plugin's command, when one registered `name`.
