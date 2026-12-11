@@ -484,7 +484,9 @@ pub(crate) fn ssh_args(host: &str, ctl: Option<&Path>) -> Vec<String> {
 }
 
 /// A short, filesystem-safe ControlPath socket name for an ssh target.
-pub(crate) fn ctl_path(dir: &Path, host: &str) -> PathBuf {
+pub(crate) fn ctl_path(dir: &Path, host: &str) -> Option<PathBuf> {
+    /// ssh suffix: 17, NUL: 1
+    const MAX_CTL: usize = if cfg!(target_os = "macos") { 104 } else { 108 } - 1 - 17;
     let sanitized: String = host
         .chars()
         .map(|c| {
@@ -497,7 +499,15 @@ pub(crate) fn ctl_path(dir: &Path, host: &str) -> PathBuf {
         .collect();
     let mut hasher = DefaultHasher::new();
     host.hash(&mut hasher);
-    dir.join(format!("{sanitized}-{:016x}.sock", hasher.finish()))
+    let h = format!("{:016x}", hasher.finish());
+    let candidates = [format!("{sanitized}-{h}.sock"), format!("{h}.sock")];
+    for name in candidates {
+        let p = dir.join(&name);
+        if p.as_os_str().len() <= MAX_CTL {
+            return Some(p);
+        }
+    }
+    None
 }
 
 /// Exit status the remote read/list commands use for "no such path", so a
@@ -590,7 +600,9 @@ fn posix(abs: &Utf8TypedPathBuf) -> Result<&Utf8UnixPath> {
 
 impl SshBackend {
     fn ctl(&self) -> Option<PathBuf> {
-        self.ctl_dir.as_deref().map(|dir| ctl_path(dir, &self.host))
+        self.ctl_dir
+            .as_deref()
+            .and_then(|dir| ctl_path(dir, &self.host))
     }
 
     fn command(&self, remote_cmd: &str) -> Command {
@@ -722,7 +734,7 @@ pub(crate) async fn probe_uname(
             return hit.clone();
         }
     }
-    let ctl = ctl_dir.map(|dir| ctl_path(dir, host));
+    let ctl = ctl_dir.and_then(|dir| ctl_path(dir, host));
     let probed = tokio::time::timeout(Duration::from_secs(5), async {
         let mut cmd = Command::new("ssh");
         cmd.args(ssh_args(host, ctl.as_deref()))
@@ -891,9 +903,9 @@ mod tests {
         assert!(!plain.iter().any(|a| a.starts_with("Control")), "{plain:?}");
 
         let dir = Path::new("/tmp/rumu-ssh");
-        let a = ctl_path(dir, "deploy@prod.example.com");
-        let b = ctl_path(dir, "deploy@prod.example.com");
-        let c = ctl_path(dir, "deploy@prod.example.org");
+        let a = ctl_path(dir, "deploy@prod.example.com").unwrap();
+        let b = ctl_path(dir, "deploy@prod.example.com").unwrap();
+        let c = ctl_path(dir, "deploy@prod.example.org").unwrap();
         assert_eq!(a, b, "stable per host");
         assert_ne!(a, c, "different hosts differ");
         assert!(
